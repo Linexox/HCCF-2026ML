@@ -39,6 +39,7 @@ class HCCF(GeneralModel):
 		self.temp = args.temp
 		self.ssl_reg = args.ssl_reg
 		self.eval_chunk = 4096
+		self._eval_embeddings = None
 		self.adj = self._build_adj(corpus).to(self.device)
 		self.user_emb = nn.Parameter(nn.init.xavier_uniform_(torch.empty(self.user_num, self.emb_size)))
 		self.item_emb = nn.Parameter(nn.init.xavier_uniform_(torch.empty(self.item_num, self.emb_size)))
@@ -51,7 +52,7 @@ class HCCF(GeneralModel):
 		user_vecs = embeds[:self.user_num][users]
 		item_vecs = embeds[self.user_num:][items]
 		prediction = (user_vecs[:, None, :] * item_vecs).sum(dim=-1)
-		return {'prediction': prediction, 'gcn_embeds': gcn_embeds, 'hyper_embeds': hyper_embeds,
+		return {'prediction': prediction, 'embeds': embeds, 'gcn_embeds': gcn_embeds, 'hyper_embeds': hyper_embeds,
 				'users': torch.unique(users), 'items': torch.unique(items)}
 
 	def loss(self, out_dict):
@@ -63,6 +64,11 @@ class HCCF(GeneralModel):
 			ssl_loss += self._contrast(gcn_embed[self.user_num:], hyper_embed[self.user_num:], out_dict['items'])
 		return bpr_loss + self.ssl_reg * ssl_loss
 
+	def train(self, mode=True):
+		# BaseRunner starts each prediction pass with eval() (train(False)), including after a load.
+		self._eval_embeddings = None
+		return super().train(mode)
+
 	@torch.no_grad()
 	def get_embeddings(self):
 		embeds, _, _ = self._encode(1.0)
@@ -70,16 +76,26 @@ class HCCF(GeneralModel):
 
 	@torch.no_grad()
 	def inference(self, feed_dict):
-		user_vecs, item_embeds = self.get_embeddings()
-		user_vecs = user_vecs[feed_dict['user_id']]
+		if self.training:
+			user_embeds, item_embeds = self.get_embeddings()
+		else:
+			if self._eval_embeddings is None:
+				self._eval_embeddings = self.get_embeddings()
+			user_embeds, item_embeds = self._eval_embeddings
+		user_vecs = user_embeds[feed_dict['user_id']]
 		predictions = [(user_vecs[:, None, :] * item_embeds[chunk]).sum(dim=-1)
 					   for chunk in feed_dict['item_id'].split(self.eval_chunk, dim=1)]
-		return {'prediction': torch.cat(predictions, dim=1)}
+		return {'prediction': predictions[0] if len(predictions) == 1 else torch.cat(predictions, dim=1)}
 
-	def _encode(self, keep_rate):
+	def _graph_inputs(self):
+		"""Ego embeddings and node-to-hyperedge incidences shared by all layers."""
 		ego_embeds = torch.cat([self.user_emb, self.item_emb], dim=0)
 		user_hyper = self.user_emb @ self.user_hyper
 		item_hyper = self.item_emb @ self.item_hyper
+		return ego_embeds, user_hyper, item_hyper
+
+	def _encode(self, keep_rate):
+		ego_embeds, user_hyper, item_hyper = self._graph_inputs()
 		all_embeds, gcn_embeds, hyper_embeds = [ego_embeds], [], []
 		for _ in range(self.n_layers):
 			adj = self._drop_edges(self.adj, keep_rate)
@@ -127,6 +143,6 @@ class HCCF(GeneralModel):
 		return torch.sparse_coo_tensor(indices, values, coo.shape).coalesce()
 
 	class Dataset(GeneralModel.Dataset):
-		# HCCF uses full-ranking evaluation in HCCFRunner, so per-row feed dicts (and negatives) are unused.
 		def prepare(self):
-			pass
+			if 'neg_items' in self.data and not self.model.test_all:
+				super().prepare()

@@ -7,11 +7,14 @@ from helpers.BaseRunner import BaseRunner
 
 
 class HCCFRunner(BaseRunner):
-	"""Streams per-user full-ranking evaluation, following the protocol of the HCCF paper."""
+	"""Use ReChorus sampled ranking when available, otherwise stream rankings per user."""
 
 	@torch.no_grad()
 	def evaluate(self, dataset, topks, metrics):
 		model = dataset.model
+		if 'neg_items' in dataset.data and not model.test_all:
+			return super().evaluate(dataset, topks, metrics)
+
 		model.eval()
 		user_embeds, item_embeds = model.get_embeddings()
 		users = np.asarray(dataset.data['user_id'])
@@ -20,7 +23,7 @@ class HCCFRunner(BaseRunner):
 		users, items = users[order], items[order]
 		unique_users, starts = np.unique(users, return_index=True)
 		ends = np.append(starts[1:], len(users))
-		max_k = max(topks)
+		max_k = min(max(topks), len(item_embeds))
 		results = {'{}@{}'.format(metric, k): 0.0 for k in topks for metric in metrics}
 
 		for user, start, end in zip(unique_users, starts, ends):
@@ -30,6 +33,8 @@ class HCCFRunner(BaseRunner):
 			positives = items[start:end]
 			for k in topks:
 				hits = np.isin(top_items[:k], positives)
+				if 'HR' in metrics:
+					results['HR@{}'.format(k)] += float(hits.any())
 				if 'RECALL' in metrics:
 					results['RECALL@{}'.format(k)] += hits.sum() / len(positives)
 				if 'NDCG' in metrics:
