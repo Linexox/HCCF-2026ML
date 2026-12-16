@@ -12,7 +12,7 @@ from models.BaseModel import GeneralModel
 class HCCF(GeneralModel):
 	reader = 'BaseReader'
 	runner = 'HCCFRunner'
-	extra_log_args = ['emb_size', 'n_layers', 'hyper_num', 'keep_rate', 'temp', 'ssl_reg']
+	extra_log_args = ['emb_size', 'n_layers', 'hyper_num', 'keep_rate', 'temp', 'ssl_reg', 'batch_size', 'reg', 'use_hyper']
 
 	@staticmethod
 	def parse_model_args(parser):
@@ -28,6 +28,8 @@ class HCCF(GeneralModel):
 							help='Temperature of the InfoNCE loss.')
 		parser.add_argument('--ssl_reg', type=float, default=0.2,
 							help='Weight of the hypergraph-graph contrastive loss.')
+		parser.add_argument('--reg', type=float, default=1e-6, help='Explicit squared L2 penalty.')
+		parser.add_argument('--use_hyper', type=int, choices=[0, 1], default=1)
 		return GeneralModel.parse_model_args(parser)
 
 	def __init__(self, args, corpus):
@@ -38,6 +40,10 @@ class HCCF(GeneralModel):
 		self.keep_rate = args.keep_rate
 		self.temp = args.temp
 		self.ssl_reg = args.ssl_reg
+		self.reg = args.reg
+		self.use_hyper = bool(args.use_hyper)
+		if not self.use_hyper and self.ssl_reg:
+			raise ValueError('Set --ssl_reg 0 when disabling the hypergraph')
 		self.eval_chunk = 4096
 		self.adj = self._build_adj(corpus).to(self.device)
 		self.user_emb = nn.Parameter(nn.init.xavier_uniform_(torch.empty(self.user_num, self.emb_size)))
@@ -52,7 +58,7 @@ class HCCF(GeneralModel):
 		item_vecs = embeds[self.user_num:][items]
 		prediction = (user_vecs[:, None, :] * item_vecs).sum(dim=-1)
 		return {'prediction': prediction, 'gcn_embeds': gcn_embeds, 'hyper_embeds': hyper_embeds,
-				'users': torch.unique(users), 'items': torch.unique(items)}
+				'users': torch.unique(users), 'items': torch.unique(items[:, 0])}
 
 	def loss(self, out_dict):
 		bpr_loss = super().loss(out_dict)
@@ -61,7 +67,8 @@ class HCCF(GeneralModel):
 			gcn_embed = gcn_embed.detach()
 			ssl_loss += self._contrast(gcn_embed[:self.user_num], hyper_embed[:self.user_num], out_dict['users'])
 			ssl_loss += self._contrast(gcn_embed[self.user_num:], hyper_embed[self.user_num:], out_dict['items'])
-		return bpr_loss + self.ssl_reg * ssl_loss
+		penalty = sum(p.square().sum() for p in self.parameters()) if self.reg else 0
+		return bpr_loss + self.ssl_reg * ssl_loss + self.reg * penalty
 
 	@torch.no_grad()
 	def get_embeddings(self):
@@ -84,11 +91,15 @@ class HCCF(GeneralModel):
 		for _ in range(self.n_layers):
 			adj = self._drop_edges(self.adj, keep_rate)
 			gcn_embed = torch.sparse.mm(adj, all_embeds[-1])
+			if not self.use_hyper:
+				all_embeds.append(gcn_embed)
+				continue
 			user_hyper_embed = self._hgnn(F.dropout(user_hyper, p=1 - keep_rate), all_embeds[-1][:self.user_num])
 			item_hyper_embed = self._hgnn(F.dropout(item_hyper, p=1 - keep_rate), all_embeds[-1][self.user_num:])
 			hyper_embed = torch.cat([user_hyper_embed, item_hyper_embed], dim=0)
-			gcn_embeds.append(gcn_embed)
-			hyper_embeds.append(hyper_embed)
+			if self.ssl_reg:
+				gcn_embeds.append(gcn_embed)
+				hyper_embeds.append(hyper_embed)
 			all_embeds.append(gcn_embed + hyper_embed)
 		return torch.stack(all_embeds, dim=1).sum(dim=1), gcn_embeds, hyper_embeds
 
@@ -97,12 +108,10 @@ class HCCF(GeneralModel):
 		return hyper_incidence @ (hyper_incidence.transpose(0, 1) @ embeds)
 
 	def _contrast(self, embeds1, embeds2, nodes):
-		embeds1 = F.normalize(embeds1 + 1e-8, p=2)
-		embeds2 = F.normalize(embeds2 + 1e-8, p=2)
-		embeds1, embeds2 = embeds1[nodes], embeds2[nodes]
-		nume = torch.exp((embeds1 * embeds2).sum(dim=-1) / self.temp)
-		deno = torch.exp(embeds1 @ embeds2.t() / self.temp).sum(dim=-1) + 1e-8
-		return -(nume / deno).log().mean()
+		embeds1 = F.normalize(embeds1[nodes] + 1e-8, p=2)
+		embeds2 = F.normalize(embeds2[nodes] + 1e-8, p=2)
+		logits = (embeds1 @ embeds2.t()) / self.temp
+		return F.cross_entropy(logits, torch.arange(len(nodes), device=logits.device))
 
 	def _drop_edges(self, adj, keep_rate):
 		if keep_rate >= 1.0:

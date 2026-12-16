@@ -1,3 +1,58 @@
+# HCCF 课程复现 · ReChorus 2.0
+
+本项目在 ReChorus 的 GeneralModel、BaseReader 和 BaseRunner 上实现 HCCF，采用全量排序与 ReChorus 的五个同类模型对比，包括 BPRMF、LightGCN、BUIR、NeuMF 和 DirectAU。训练结果和可视化生成命令见下文。下方分隔线之后保留 ReChorus 原始说明。
+
+[查看主实验、消融结果与分析](docs/HCCF-results.md)
+
+## 复现实验
+
+在仓库根目录运行。测试环境为 Linux、Python 3.12、PyTorch 2.7.1+cu118、Tesla T10 16 GiB。服务器已有 `ml26_torch` 环境，PyYAML 装在仓库的 `.course_deps` 目录，启动脚本会自动加载该目录。新机器可在独立 Python 环境中安装依赖。
+
+```bash
+# 仅新环境需要安装。按实际 GPU 驱动选择适合的 PyTorch 版本。
+python -m pip install torch==2.7.1 --index-url https://download.pytorch.org/whl/cu118
+python -m pip install -r requirements-course.txt
+
+# 数据准备与正式对比
+python scripts/prepare_ml1m.py
+bash scripts/run_course.sh --models HCCF BPRMF LightGCN BUIR NeuMF DirectAU
+# 在 Grocery 上分别关闭对比损失、关闭超图及对比损失、减少超边、调整损失权重
+bash scripts/run_course.sh --datasets grocery --models noSSL noHyper hyper64 ssl01
+# 独立重算测试指标、配对用户重采样和生成离线报告
+PYTHONPATH=.course_deps python scripts/verify_results.py --expect 16 --replay
+python scripts/paired_users.py
+python scripts/report.py
+```
+
+- 服务器可直接执行 `source ~/miniforge3/bin/activate ml26_torch` 后使用上述数据准备及后续命令。需要重跑时指定新的 `--out log/course/repeat`，验证、重采样和报告脚本也传入同一目录。只补一个种子时可给训练脚本增加 `--seed 1`。相同配置和路径下已完成的实验会跳过，中断且未写入 result.json 的运行从头训练。修改源代码后请换输出目录。
+- 每次实验保存在 `log/course/runs/<dataset>/<model>/seed0/`。config.json 记录参数、GPU 及数据哈希，epochs.csv 记录训练损失、用时与验证指标，best.pt 是验证集最佳权重，top20.tsv 是逐用户推荐及分数，result.json 记录验证和测试指标。运行后根目录含 summary.csv、paired-0.csv、report-0.html。模型权重及生成数据不加入 Git。
+- CPU 回归测试可用 `PYTHONPATH=src:.course_deps python -m unittest discover -s tests -v`。使用上游 `main.py` 单独运行 HCCF 时，从 src 执行 `PYTHONPATH=../.course_deps python main.py --model_name HCCF --path ../data --dataset Grocery_and_Gourmet_Food`。六模型比较请使用课程脚本，避免混用上游基线的采样评测。
+
+## 数据与评测
+
+| 数据集 | 训练交互 | 验证交互 | 测试交互 | 测试用户 |
+|---|---:|---:|---:|---:|
+| Amazon Grocery | 121,892 | 14,681 | 14,681 | 14,681 |
+| MovieLens-1M | 568,761 | 2,562 | 2,874 | 226 |
+
+Grocery 沿用仓库的三份 CSV，忽略采样候选列。MovieLens 原始压缩包来自 [GroupLens](https://grouplens.org/datasets/movielens/1m/)，脚本按照仓库 MovieLens-1M.ipynb 的 Top-K 流程处理。将评分至少为 4 的记录作为正例，保留正例数至少为 5 的用户及物品，按 UTC+8 的自然日跨度在 80% 和 90% 处分割，移除在训练集未出现的用户和物品。输出仅包含排序所需字段及 ID 映射。天数比例与交互条数比例不同。
+
+所有模型使用相同的训练正例和独立于模型随机数的采样器。HCCF、BPRMF、LightGCN 和 NeuMF 为每个正例均匀采一个该用户在训练中未交互的负例。BUIR 与 DirectAU 仅使用正例，保留各自的训练目标。验证和测试按用户对全部真实物品排序，排除 ID 0 与训练已见物品，测试时不另屏蔽验证项。HR 衡量是否至少命中一次，Recall 除以该用户的正例数，NDCG 使用二值相关性和截断理想排序折损，最终按用户等权平均。Grocery 每个用户只有一个测试正例，HR 和 Recall 等值。两个数据集的数值不宜直接横向比较。
+
+## 模型和实验设计
+
+- 嵌入维度 32，batch size 4096，Adam 学习率 0.001，随机种子 0。每轮验证，用 NDCG@20 最优的权重评测测试集。最多 100 轮，连续 10 轮未提升则停止。课程脚本在选定权重后才计算测试指标。
+- HCCF 结合归一化二部图与参数化超图，用 BPR 和逐层 InfoNCE 联合训练。每层的局部图分支停止对比梯度，采样节点取批内去重用户和正例物品。超边 128，传播 2 层，保留率 0.5，温度 0.1，显式平方 L2 系数 1e-6。Grocery 用对比权重 0.2，MovieLens-1M 用 0.5。取值参考[作者 PyTorch 配置](https://github.com/akaxlh/HCCF#how-to-run-the-code)，其中作者的 MovieLens 配置针对 10M，本项目将它迁移到 1M。数据、划分和模型选择依据课程任务，不能视作原论文数值复刻。
+- BPRMF 和 LightGCN 使用框架现有实现，Adam weight decay 1e-6，LightGCN 采用框架默认的 3 层传播。课程 Runner 直接调用两者的全部向量，统一屏蔽和排序规则。
+- BUIR 用动量 0.995，每次更新在线网络后更新目标网络。DirectAU 使用 gamma 0.3，通过矩阵乘法计算同一批次内非对角向量对的均匀性损失。NeuMF 的 MF 与 MLP 两个分支各有 32 维嵌入，隐藏层宽 64，dropout 0.2。三者的 Adam weight decay 均为 1e-6。统一名义维度不代表参数量相等。
+- 新增基线的适配代码位于 `src/course_baselines.py`。BUIR 的两个打分项合并为拼接向量的内积，NeuMF 在评测时预计算第一层的用户项和物品项，保留后续非线性计算。验证脚本用前 16 个测试用户和全部真实物品核对优化前后的得分。完整推荐列表的指标另行独立复算。
+- 消融中 noSSL 只移除对比损失，noHyper 同时关闭超图与对比损失。要区分超图本身的影响，应比较 noSSL 与 noHyper。hyper64 与 ssl01 各自只改变完整模型的一个参数。分组均为独立实验，按预设配置呈现。
+- paired-0.csv 按测试用户成对重采样 5,000 次，报告 HCCF 减去各基线的差值与 95% 百分位区间。区间以本次训练权重为条件，不包含训练随机性。训练任务可能共用 GPU，用时仅作运行记录。
+
+论文参考 [Xia et al., Hypergraph Contrastive Collaborative Filtering, SIGIR 2022](https://arxiv.org/abs/2204.12200)。框架参考 [ReChorus](https://github.com/THUwangcy/ReChorus)。
+
+---
+
 ![logo](./docs/_static/logo2.0.png)
 ---
 

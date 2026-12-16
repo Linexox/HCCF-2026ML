@@ -99,6 +99,9 @@ def save_rec_results(dataset, runner, topk):
 	model_name = '{0}{1}'.format(init_args.model_name,init_args.model_mode)
 	result_path = os.path.join(runner.log_path,runner.save_appendix, 'rec-{}-{}.csv'.format(model_name,dataset.phase))
 	utils.check_dir(result_path)
+	if isinstance(runner, HCCFRunner.HCCFRunner):
+		runner.export(dataset, result_path, topk, args.sep)
+		return
 
 	if init_args.model_mode == 'CTR': # CTR task 
 		logging.info('Saving CTR prediction results to: {}'.format(result_path))

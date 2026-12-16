@@ -14,3 +14,7 @@ log/
 
 data/Amazon_HCCF/
 data/Yelp_HCCF/
+
+.course_deps/
+data/MovieLens_1M/raw/
+data/MovieLens_1M/ML_1MTOPK/

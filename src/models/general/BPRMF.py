@@ -62,6 +62,9 @@ class BPRMF(GeneralModel, BPRMFBase):
 		out_dict =  BPRMFBase.forward(self, feed_dict)
 		return {'prediction': out_dict['prediction']}
 
+	def get_embeddings(self):
+		return self.u_embeddings.weight, self.i_embeddings.weight
+
 class BPRMFImpression(ImpressionModel, BPRMFBase):
 	reader = 'ImpressionReader'
 	runner = 'ImpressionRunner'

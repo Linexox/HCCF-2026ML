@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>HCCF · 推荐实验结果</title>
+<style>
+:root{--ink:#122939;--muted:#506679;--teal:#006e61;--line:#d7dfdd;--wash:#e7f4ee;--paper:#fbfcfa;--orange:#af481e;--blue:#365da2;--purple:#78499c;--gray:#706541;--pink:#b52b63}
+*{box-sizing:border-box}
+body{margin:0;background:var(--paper);color:var(--ink);font:16px/1.65 -apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:1080px;margin:auto;padding:32px 4% 56px}
+header,.row,nav{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px}
+header{border-bottom:1px solid var(--ink);padding-bottom:14px;font:600 13px/1.5 ui-monospace,monospace;letter-spacing:1px}
+header b, strong{color:var(--teal)}
+h1{font-size:clamp(30px,4.3vw,48px);letter-spacing:-.04em;margin:28px 0 0;line-height:1.32}
+h2{font-size:22px;letter-spacing:-.01em;margin:0}
+p{margin:8px 0;color:var(--muted)}
+nav{justify-content:flex-start;gap:6px;margin:24px 0 10px}
+button,select{font:inherit;font-weight:550;border:1px solid var(--line);border-radius:7px;background:var(--paper);color:var(--ink);padding:8px 14px;cursor:pointer;min-height:42px}
+button[aria-pressed=true]{background:var(--ink);border-color:var(--ink);color:var(--paper)}
+button:hover,select:hover{border-color:var(--teal)}
+button:focus-visible,select:focus-visible{outline:3px solid var(--orange);outline-offset:3px}
+section{margin-top:28px}
+.summary{padding:15px 20px;background:var(--wash);border-left:4px solid var(--teal);margin:18px 0 0;font-size:17px}
+table{border-collapse:collapse;width:100%;text-align:right;white-space:nowrap}
+.wrap{overflow-x:auto;margin-top:12px}
+td,th{padding:12px 10px;border-bottom:1px solid var(--line)}
+th{font-weight:550;font-size:14px;color:var(--muted)}
+td:first-child,th:first-child{text-align:left;padding-left:3px}
+td:first-child{font-weight:600}
+td.best{color:var(--teal);font-weight:750;background:var(--wash)}
+small,footer,.meta{color:var(--muted);font-size:14px}
+.dot{display:inline-block;background:var(--c);width:10px;height:10px;border-radius:50%;margin-right:8px}
+.legend{display:flex;gap:8px 22px;flex-wrap:wrap;font-size:14px;margin:12px 0}
+svg{display:block;width:100%;overflow:visible}
+footer{border-top:1px solid var(--line);padding-top:15px;margin-top:25px}
+@media(max-width:650px){main{padding:20px 16px}header{font-size:11px}button,select{font-size:14px;padding:8px}h2{font-size:19px}nav{gap:4px}td,th{padding:9px 6px;font-size:14px}.summary{font-size:15px;padding:12px}.wrap{padding-bottom:6px}td:first-child,th:first-child{background:var(--paper);position:sticky;left:0}body{font-size:15px}}
+@media print{nav{display:none}main{padding:0}section{break-inside:avoid}}
+.epochs{display:none}
+@media(max-width:530px){th:last-child,td:last-child{display:none}.epochs{display:block;margin-left:18px;font-size:12px;color:var(--muted);font-weight:400}td,th{padding:7px 3px;font-size:clamp(12px,3.35vw,14px)}.dot{margin-right:5px;width:8px;height:8px}}
+</style></head>
+<body><main><header><b>RECHORUS / HCCF</b><span>FULL RANKING · SEED __SEED__</span></header>
+<h1>HCCF 与五种推荐基线</h1>
+<p>在两个数据集上对比六种协同过滤模型。切换 Top 10 或 Top 20，可查看不同推荐长度下的排序。</p>
+<nav aria-label="实验组"><button data-tab="grocery">Amazon Grocery</button><button data-tab="ml1m">MovieLens-1M</button><button data-tab="ablation">Grocery 消融与参数</button></nav>
+<div class="meta" id="meta"></div>
+<div class="summary" aria-live="polite" id="summary"></div>
+<section><div class="row"><h2>测试集表现</h2><select id="limit" aria-label="推荐列表长度"><option value="20">Top 20</option><option value="10">Top 10</option></select></div>
+<div class="wrap"><table><thead id="head"></thead><tbody id="rows"></tbody></table></div>
+<small>按 NDCG 从高到低排列，绿色标出各列最高值。轮次为验证集最佳轮次 / 实际训练轮次。</small></section>
+<section><h2>验证集 NDCG@20</h2><div id="legend" class="legend"></div>
+<svg id="plot" role="img" aria-label="各模型逐轮验证集 NDCG@20 曲线，圆点为最佳轮次"></svg>
+<small>圆点标出所选权重。每轮验证一次，连续 10 轮未提升则停止，最多训练 100 轮。</small></section>
+<footer id="notes"></footer>
+</main><script>
+const all=__RUNS__;
+const $=id=>document.getElementById(id);
+const keys=['HCCF','LightGCN','BPRMF','BUIR','NeuMF','DirectAU','noSSL','noHyper','hyper64','ssl01'];
+const labels=['HCCF','LightGCN','BPRMF','BUIR','NeuMF','DirectAU','去掉对比损失','仅保留图分支','64 条超边','对比权重 0.1'];
+const colors=['teal','orange','blue','purple','gray','pink','orange','blue','purple','gray'];
+const label=t=>labels[keys.indexOf(t)], color=t=>'var(--'+colors[keys.indexOf(t)]+')';
+const badge=t=>'<span class="dot" style="--c:'+color(t)+'"></span>'+label(t);
+let tab='grocery';
+function draw(){
+ const ml=tab==='ml1m',ab=tab==='ablation',k=$('limit').value;
+ const set=all[ml?'ml1m':'grocery'];
+ document.querySelector('[data-tab=ablation]').hidden=!all.grocery.noSSL;
+ const list=(ab?[keys[0],...keys.slice(6)]:keys.slice(0,6)).filter(t=>set[t]).map(t=>set[t]);
+ document.querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.tab===tab));
+ $('meta').textContent=ml?'MovieLens-1M · 568,761 条训练交互 · 226 名测试用户 · 每人可有多个正例':'Amazon Grocery · 121,892 条训练交互 · 14,681 名测试用户 · 每人一个正例';
+ const metrics=['HR','RECALL','NDCG'].map(m=>m+'@'+k), val=(r,m)=>r.test[m];
+ const max=metrics.map(m=>Math.max(...list.map(r=>val(r,m))));
+ const m=metrics[2], best=list.find(r=>val(r,m)===max[2]);
+ const ref=list.slice(1).sort((a,b)=>val(b,m)-val(a,m))[0];
+ const change=100*(val(list[0],m)/val(ref,m)-1);
+ $('summary').innerHTML='<strong>'+label(best.tag)+'</strong> 的 '+m+' 最高，为 <strong>'+max[2].toFixed(5)+'</strong>。完整 HCCF 相比'+(ab?'「'+label(ref.tag)+'」':'基线 '+label(ref.tag)+' ')+(change>=0?'提高 ':'降低 ')+Math.abs(change).toFixed(2)+'%。';
+ $('head').innerHTML='<tr><th>模型</th>'+metrics.map(x=>'<th>'+x.replace('RECALL','Recall')+'</th>').join('')+'<th>轮次</th></tr>';
+ const ordered=list.slice().sort((a,b)=>val(b,m)-val(a,m));
+ if(!ab) $('summary').innerHTML+=' HCCF 排第 '+(1+list.filter(r=>val(r,m)>val(list[0],m)).length)+' / 6。';
+ $('rows').innerHTML=ordered.map(r=>'<tr><td>'+badge(r.tag)+'<span class="epochs">'+r.best_epoch+' / '+r.epochs+' 轮</span></td>'+metrics.map((m,i)=>'<td class="'+(val(r,m)===max[i]?'best':'')+'">'+val(r,m).toFixed(5)+'</td>').join('')+'<td>'+r.best_epoch+' / '+r.epochs+'</td></tr>').join('');
+ $('legend').innerHTML=list.map(r=>'<span>'+badge(r.tag)+'</span>').join('');
+ const svg=$('plot'),w=svg.clientWidth,h=w<530?205:246,xmax=Math.ceil(Math.max(...list.map(r=>r.epochs))/10)*10;
+ const ymax=Math.ceil(Math.max(...list.flatMap(r=>r.curve))*100)/100;
+ const x=n=>54+(w-71)*n/xmax,y=v=>h-32-(h-46)*v/ymax;
+ svg.setAttribute('viewBox','0 0 '+w+' '+h);
+ let g='<g font-size="12" fill="var(--muted)">';
+ for(let i=0;i<=4;i++){let v=ymax*i/4;
+ g+='<path d="M54 '+y(v)+' H'+(w-17)+'" stroke="var(--line)"/><text x="46" y="'+(y(v)+4)+'" text-anchor="end">'+v.toFixed(3)+'</text>';}
+ for(let i=0;i<=xmax;i+=(w<480?20:10))g+='<text x="'+x(i)+'" y="'+(h-9)+'" text-anchor="middle">'+i+'</text>';
+ for(const r of list.slice().reverse()){
+ const points=r.curve.map((v,i)=>x(i+1)+','+y(v)).join(' ');
+ g+='<polyline points="'+points+'" stroke="'+color(r.tag)+'" stroke-width="'+(r.tag==='HCCF'?2.8:1.7)+'" fill="none" stroke-linejoin="round"/><circle cx="'+x(r.best_epoch)+'" cy="'+y(r.curve[r.best_epoch-1])+'" r="4.5" stroke="white" fill="'+color(r.tag)+'"><title>'+label(r.tag)+' · 第 '+r.best_epoch+' 轮 · '+r.curve[r.best_epoch-1].toFixed(5)+'</title></circle>';}
+ svg.innerHTML=g+'</g>';
+ $('notes').textContent='所有模型在全量候选物品上排序，排除训练集已交互物品和占位 ID，按用户平均。'+(ab?'仅保留图分支时同时关闭对比损失。':ml?'MovieLens 按全局时间切分，保留训练集已出现的用户和物品。':'Grocery 每个用户只有一个测试正例，因此 HR 与 Recall 相同。')+' 各组使用 32 维嵌入、4096 批大小与 0.001 学习率。BUIR 和 DirectAU 只用正样本训练。结果来自单个随机种子。';
+}
+document.querySelectorAll('button').forEach(b=>b.onclick=()=>{tab=b.dataset.tab;draw()});
+$('limit').onchange=draw;window.addEventListener('resize',draw);draw();
+</script></body></html>

@@ -90,6 +90,9 @@ class LightGCN(GeneralModel, LightGCNBase):
 		out_dict = LightGCNBase.forward(self, feed_dict)
 		return {'prediction': out_dict['prediction']}
 	
+	def get_embeddings(self):
+		return self.encoder(slice(None), slice(None))
+
 class LightGCNImpression(ImpressionModel, LightGCNBase):
 	reader = 'ImpressionReader'
 	runner = 'ImpressionRunner'
@@ -117,7 +120,7 @@ class LGCNEncoder(nn.Module):
 		self.norm_adj = norm_adj
 
 		self.embedding_dict = self._init_model()
-		self.sparse_norm_adj = self._convert_sp_mat_to_sp_tensor(self.norm_adj).cuda()
+		self.register_buffer('sparse_norm_adj', self._convert_sp_mat_to_sp_tensor(self.norm_adj).coalesce(), persistent=False)
 
 	def _init_model(self):
 		initializer = nn.init.xavier_uniform_
@@ -130,9 +133,9 @@ class LGCNEncoder(nn.Module):
 	@staticmethod
 	def _convert_sp_mat_to_sp_tensor(X):
 		coo = X.tocoo()
-		i = torch.LongTensor([coo.row, coo.col])
+		i = torch.from_numpy(np.stack([coo.row, coo.col])).long()
 		v = torch.from_numpy(coo.data).float()
-		return torch.sparse.FloatTensor(i, v, coo.shape)
+		return torch.sparse_coo_tensor(i, v, coo.shape)
 
 	def forward(self, users, items):
 		ego_embeddings = torch.cat([self.embedding_dict['user_emb'], self.embedding_dict['item_emb']], 0)
