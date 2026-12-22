@@ -57,7 +57,7 @@ class HCCF(GeneralModel):
 		user_vecs = embeds[:self.user_num][users]
 		item_vecs = embeds[self.user_num:][items]
 		prediction = (user_vecs[:, None, :] * item_vecs).sum(dim=-1)
-		return {'prediction': prediction, 'gcn_embeds': gcn_embeds, 'hyper_embeds': hyper_embeds,
+		return {'prediction': prediction, 'embeds': embeds, 'gcn_embeds': gcn_embeds, 'hyper_embeds': hyper_embeds,
 				'users': torch.unique(users), 'items': torch.unique(items[:, 0])}
 
 	def loss(self, out_dict):

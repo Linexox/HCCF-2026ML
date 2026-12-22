@@ -14,24 +14,39 @@ from helpers.HCCFRunner import HCCFRunner
 from models.general.BPRMF import BPRMF
 from models.general.LightGCN import LightGCN
 from models.general.HCCF import HCCF
+from models.general.SemHCCF import SemHCCF
 from utils import utils
 from course_baselines import BUIR, DirectAU, NeuMF
 
 DATA = {'grocery': 'Grocery_and_Gourmet_Food', 'ml1m': 'MovieLens_1M/ML_1MTOPK'}
-MODELS = {'HCCF': HCCF, 'BPRMF': BPRMF, 'LightGCN': LightGCN,
-          'BUIR': BUIR, 'DirectAU': DirectAU, 'NeuMF': NeuMF}
+BASE_MODELS = {'HCCF': HCCF, 'BPRMF': BPRMF, 'LightGCN': LightGCN,
+               'BUIR': BUIR, 'DirectAU': DirectAU, 'NeuMF': NeuMF}
+MODELS = {**BASE_MODELS, 'SemHCCF': SemHCCF}
 VARIANTS = {
     'noSSL': ['--ssl_reg','0'],
     'noHyper': ['--ssl_reg','0','--use_hyper','0'],
     'hyper64': ['--hyper_num','64'],
     'ssl01': ['--ssl_reg','0.1'],
 }
+SEM_VARIANTS = {
+    'SemNorm': ['--use_sem_align','0'],
+    'SemAddHyper': ['--use_sem_hyper','1','--sem_hyper_weight','0.15','--use_sem_eval','1','--sem_fusion_weight','0.1'],
+    'SemNoSSL': ['--ssl_reg','0'],
+    'SemSSL001': ['--ssl_reg','0.001'],
+    'SemReg002': ['--sem_reg','0.02'],
+    'SemReg005': ['--sem_reg','0.05'],
+    'SemReg03': ['--sem_reg','0.3'],
+    'SemH64': ['--hyper_num','64'],
+    'SemH256': ['--hyper_num','256'],
+    'SemW005': ['--hyper_weight','0.05'],
+    'SemW03': ['--hyper_weight','0.3'],
+}
 TOPK = [10,20]
 METRICS = ['HR','RECALL','NDCG']
 
 
 def config(dataset, tag, seed, root, epochs, patience):
-    cls = MODELS.get(tag, HCCF)
+    cls = SemHCCF if tag in SEM_VARIANTS else MODELS.get(tag, HCCF)
     parser = argparse.ArgumentParser()
     BaseReader.parse_data_args(parser)
     HCCFRunner.parse_runner_args(parser)
@@ -39,7 +54,10 @@ def config(dataset, tag, seed, root, epochs, patience):
     opts = ['--dataset', DATA[dataset], '--emb_size','32','--epoch',str(epochs),
             '--early_stop',str(patience),'--num_workers','0','--buffer','0',
             '--main_metric','NDCG@20','--model_path',str(root/'best.pt')]
-    if cls is HCCF:
+    if cls is SemHCCF:
+        opts += ['--keep_rate','0.8','--temp','0.2','--ssl_reg','0.02' if dataset=='grocery' else '0',
+                 '--hyper_weight','0.15','--sem_reg','0.1'] + SEM_VARIANTS.get(tag, [])
+    elif cls is HCCF:
         opts += ['--ssl_reg','0.2' if dataset=='grocery' else '0.5'] + VARIANTS.get(tag, [])
     else:
         opts += ['--l2','1e-6']
@@ -118,7 +136,7 @@ def experiment(dataset, tag, seed, root, epochs, patience, corpus):
 if __name__ == '__main__':
     p = argparse.ArgumentParser()
     p.add_argument('--datasets',nargs='+',choices=DATA,default=list(DATA))
-    p.add_argument('--models',nargs='+',choices=[*MODELS,*VARIANTS],default=list(MODELS))
+    p.add_argument('--models',nargs='+',choices=[*MODELS,*VARIANTS,*SEM_VARIANTS],default=list(BASE_MODELS))
     p.add_argument('--seed',type=int,default=0)
     p.add_argument('--epochs',type=int,default=100)
     p.add_argument('--patience',type=int,default=10)

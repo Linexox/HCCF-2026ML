@@ -8,6 +8,7 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
+import numpy as np
 import pandas as pd
 import torch
 
@@ -108,6 +109,39 @@ class RankingTests(unittest.TestCase):
                 torch.testing.assert_close(result['prediction'],scores.gather(1,batch['item_id']))
                 if name=='HCCF':
                     self.assertEqual(result['items'].tolist(),[2,3])
+
+    def test_semhccf_paths(self):
+        frame = pd.DataFrame({'user_id':[1,1,2,2,3,3], 'item_id':[1,2,3,4,2,3]})
+        corpus = SimpleNamespace(data_df={'train':frame}, n_users=4,n_items=5,
+                                 train_clicked_set={1:{1,2},2:{3,4},3:{2,3}})
+        rng = np.random.default_rng(0)
+        sem = np.zeros((5, 16), dtype=np.float32)
+        sem[1:] = rng.normal(size=(4, 16))
+        with tempfile.TemporaryDirectory() as tmp:
+            sem_path = Path(tmp)/'item_sem_emb.npy'
+            np.save(sem_path, sem)
+            for name in ['SemHCCF','SemNorm','SemAddHyper','SemNoSSL','SemSSL001']:
+                with self.subTest(name=name):
+                    cls, args = config('grocery',name,0,Path('.'),1,1)
+                    args.device = torch.device('cpu')
+                    args.sem_emb_path = str(sem_path)
+                    model = cls(args,corpus)
+                    ds = cls.Dataset(model,corpus,'train')
+                    runner = HCCFRunner(args)
+                    self.assertTrue(math.isfinite(runner.fit(ds)))
+                    if name == 'SemNorm':
+                        self.assertFalse(hasattr(model, 'sem_projector'))
+                        self.assertFalse(hasattr(model, 'sem_reconstructor'))
+                    else:
+                        self.assertFalse(model.item_sem_emb[0].any())
+                    model.eval()
+                    batch={'user_id':torch.tensor([1,2]), 'item_id':torch.tensor([[3,4],[2,4]]), 'batch_size':2,'phase':'test'}
+                    result = model(batch)
+                    u,i = model.get_embeddings()
+                    torch.testing.assert_close(result['prediction'], (u[batch['user_id']] @ i.T).gather(1,batch['item_id']))
+                    if result['gcn_embeds']:
+                        for g, h in zip(result['gcn_embeds'], result['hyper_embeds']):
+                            self.assertLessEqual(h.norm(dim=1).mean().item(), 1.5 * g.norm(dim=1).mean().item() + 1e-6)
 
 
 if __name__ == '__main__':

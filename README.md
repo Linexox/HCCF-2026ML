@@ -2,7 +2,7 @@
 
 本项目在 ReChorus 的 GeneralModel、BaseReader 和 BaseRunner 上实现 HCCF，采用全量排序与 ReChorus 的五个同类模型对比，包括 BPRMF、LightGCN、BUIR、NeuMF 和 DirectAU。训练结果和可视化生成命令见下文。下方分隔线之后保留 ReChorus 原始说明。
 
-[查看主实验、消融结果与分析](docs/HCCF-results.md)
+[查看主实验、消融结果与分析](docs/HCCF-results.md) ｜ [查看 SemHCCF 创新模型、消融与超参敏感性报告](docs/semhccf_experiment_report.md)
 
 ## 复现实验
 

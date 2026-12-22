@@ -39,3 +39,13 @@ for phase, mask in [("train",day<=a), ("dev",known & (day>a) & (day<=b)), ("test
     part = pos[mask].astype("int64").sort_values("time", kind="stable")
     print(phase,len(part),part.user_id.nunique(),part.item_id.nunique())
     part.to_csv(out / (phase+".csv"),sep="\t",index=False)
+
+# Export item_text.tsv aligned to item_id.csv for semantic encoders.
+with zipfile.ZipFile(raw) as z:
+    movies = pd.read_csv(z.open("ml-1m/movies.dat"), sep="::", engine="python",
+                         names=["raw_id", "title", "genres"], encoding="latin-1")
+item_map = pd.read_csv(out / "item_id.csv").merge(movies, on="raw_id", how="left")
+assert item_map["title"].notna().all(), "Missing MovieLens movie titles"
+item_map["text"] = ("Title: " + item_map["title"].str.strip() + ". Genres: " +
+                    item_map["genres"].str.replace("|", ", ", regex=False).str.strip())
+item_map[["item_id", "text"]].sort_values("item_id").to_csv(out / "item_text.tsv", sep="\t", index=False)

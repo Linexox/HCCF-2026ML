@@ -16,5 +16,9 @@ data/Amazon_HCCF/
 data/Yelp_HCCF/
 
 .course_deps/
+.venv/
+data/_raw/
 data/MovieLens_1M/raw/
 data/MovieLens_1M/ML_1MTOPK/
+data/**/item_sem_emb.npy
+data/**/item_text.tsv
