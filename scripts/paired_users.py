@@ -30,13 +30,16 @@ if __name__=='__main__':
     p.add_argument('--out',type=Path,default=Path('log/course/runs'))
     p.add_argument('--seed',type=int,default=0)
     p.add_argument('--datasets',nargs='+',default=['grocery','ml1m'])
+    p.add_argument('--target',default='HCCF')
+    p.add_argument('--baselines',nargs='+',default=list(BASELINES))
+    p.add_argument('--out_name',default='')
     a=p.parse_args()
     rows=[]
     for dataset in a.datasets:
         root=a.out/dataset
-        users,scores=per_user(root/'HCCF'/f'seed{a.seed}')
+        users,scores=per_user(root/a.target/f'seed{a.seed}')
         differences=[]
-        for tag in BASELINES:
+        for tag in a.baselines:
             others,base=per_user(root/tag/f'seed{a.seed}')
             if users!=others:
                 raise ValueError('Mismatched user populations')
@@ -50,9 +53,10 @@ if __name__=='__main__':
             samples.append(delta[ids].mean(axis=1))
         low,high=np.quantile(np.concatenate(samples),[.025,.975],axis=0)
         for i,mean in enumerate(delta.mean(axis=0)):
-            rows.append([dataset,a.seed,len(users),BASELINES[i//2],
+            rows.append([dataset,a.seed,len(users),a.baselines[i//2],
                          ('Recall@20','NDCG@20')[i%2],mean,low[i],high[i]])
-    with (a.out/f'paired-{a.seed}.csv').open('w',newline='') as f:
+    out_file=a.out/(a.out_name or f'paired-{a.seed}.csv')
+    with out_file.open('w',newline='') as f:
         w=csv.writer(f)
-        w.writerow(['dataset','seed','users','baseline','metric','HCCF_minus_baseline','p2.5','p97.5'])
+        w.writerow(['dataset','seed','users','baseline','metric',f'{a.target}_minus_baseline','p2.5','p97.5'])
         w.writerows(rows)
