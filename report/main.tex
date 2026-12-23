@@ -112,25 +112,25 @@
 从上式可见，由于 $H_u$ 未经超边度归一化，矩阵乘积 $H_u H_u^\top$ 的谱半径缺乏上界约束；当训练中嵌入逐渐聚集时，$\|\Gamma^{(l)}\|_2$ 迅速超过 $\|\bar{E}^{(l)}\|_2$ 数倍，进而破坏层间求和表示的尺度平衡。
 
 \subsection{跨视图对比学习与联合目标}
-为利用全局超图结构指导局部协同表示，HCCF 对每层的局部图嵌入 $\bar{E}^{(l)}$（施加停止梯度 $\operatorname{sg}(\cdot)$）与超图嵌入 $\Gamma^{(l)}$ 在批内去重用户 $\mathcal{B}_u$ 与正例物品 $\mathcal{B}_i$ 上施加 InfoNCE 对比损失：
+为利用全局超图结构指导局部协同表示，HCCF 对每层的局部图嵌入 $\bar{E}^{(l)}$ 与超图嵌入 $\Gamma^{(l)}$ 在批内用户 $\mathcal{B}_u$ 与物品 $\mathcal{B}_i$ 上施加跨视图 InfoNCE 对比损失：
 \begin{equation}
   \mathcal{L}_{\text{SSL}} = \sum_{l=1}^{L} \left[
-    \mathcal{L}_{\text{InfoNCE}}\!\left(\operatorname{sg}(\bar{E}_u^{(l)}),\, \Gamma_u^{(l)};\, \mathcal{B}_u\right)
-    + \mathcal{L}_{\text{InfoNCE}}\!\left(\operatorname{sg}(\bar{E}_i^{(l)}),\, \Gamma_i^{(l)};\, \mathcal{B}_i\right)
+    \mathcal{L}_{\text{InfoNCE}}\!\left(\bar{E}_u^{(l)},\, \Gamma_u^{(l)};\, \mathcal{B}_u\right)
+    + \mathcal{L}_{\text{InfoNCE}}\!\left(\bar{E}_i^{(l)},\, \Gamma_i^{(l)};\, \mathcal{B}_i\right)
   \right],
 \end{equation}
-其中单侧对比项采用数值稳定的交叉熵形式（温度系数 $\tau$，帽子符号 $\hat{z}=z/\|z\|_2$）：
+其中单侧对比项采用归一化余弦相似度与温度系数 $\tau$（记 $\hat{z}=z/\|z\|_2$）：
 \begin{equation}
   \mathcal{L}_{\text{InfoNCE}}(Z_1, Z_2; \mathcal{B}) =
   -\frac{1}{|\mathcal{B}|}\sum_{v \in \mathcal{B}}
   \log \frac{\exp\!\left(\hat{z}_{1,v}^\top \hat{z}_{2,v} / \tau\right)}
             {\sum_{v' \in \mathcal{B}} \exp\!\left(\hat{z}_{1,v}^\top \hat{z}_{2,v'} / \tau\right)}.
 \end{equation}
-结合成对排序损失 $\mathcal{L}_{\text{BPR}} = -\frac{1}{|\mathcal{O}|}\sum_{(u,i^+,i^-)\in\mathcal{O}} \log \sigma(\hat{y}_{u,i^+} - \hat{y}_{u,i^-})$ 与显式平方 $L_2$ 正则，原版 HCCF 的总训练目标为：
+结合成对排序损失 $\mathcal{L}_{\text{BPR}} = -\frac{1}{|\mathcal{O}|}\sum_{(u,i^+,i^-)\in\mathcal{O}} \log \sigma(\hat{y}_{u,i^+} - \hat{y}_{u,i^-})$ 与 $L_2$ 正则，原版 HCCF 的总训练目标为：
 \begin{equation}
   \mathcal{L}_{\text{HCCF}} = \mathcal{L}_{\text{BPR}} + \lambda_1 \mathcal{L}_{\text{SSL}} + \lambda_2 \|\Theta\|_2^2.
 \end{equation}
-在 ReChorus 复现中，我们实现了基于 GPU 排序集合拒绝采样的统一训练与全量排序评估器 \texttt{HCCFRunner}，屏蔽占位 ID~0 与用户训练集已交互物品，保证 HCCF 与全部基线在同一正负样本流与全库排序口径下严格可比。
+在 ReChorus 复现中，我们构建了统一的训练与全量物品排序评测流程，保证 HCCF 与全部同类基线在完全一致的样本流与排序口径下严格可比。
 
 % ====================================================================
 \section{创新改进方法：SemHCCF}
@@ -344,8 +344,7 @@
     \draw[arr, line width=0.7pt] (11.90, 1.34) -- (meanop.west);
     \node[font=\sffamily\tiny, text=TealMain!90!black] at (12.56, 0.66) {$\frac{1}{L+1}\sum$};
 
-    % Stop-gradient badge & Cross-view SSL Loss (top)
-    \node[rectangle, draw=PinkAcc, fill=white, inner sep=1.8pt, font=\sffamily\tiny\bfseries, text=PinkAcc, line width=0.75pt] (sg) at (8.92, 3.25) {// sg};
+    % Cross-view SSL Loss (top)
     \node[loss] (lssl) at (11.75, 3.85) {$\mathcal{L}_{\mathrm{SSL}}$（图--超图 InfoNCE）};
 
     % Expanding MLP Reconstruction Head Trapezoid (generous height, zero text clip)
@@ -412,28 +411,26 @@
     % Reconstruction Head & Centered Semantic Prior -> Cosine Loss
     \draw[arr] (12.82, -2.17) -- (cosop.west);
     \draw[arr] (6.08, -3.14) -- (6.08, -3.48) -- (14.08, -3.48) -- (cosop.south);
-    \node[font=\sffamily\tiny, text=BlueAcc, fill=BlueBg!42, inner sep=1.5pt] at (11.82, -3.48) {目标语义先验 $\tilde{s}_v$（仅有效非零节点 $\mathcal{B}^+$）};
+    \node[font=\sffamily\tiny, text=BlueAcc, fill=BlueBg!42, inner sep=1.5pt] at (11.82, -3.48) {目标语义先验 $\tilde{s}_v$};
 
     % Supervision / Loss arrows (routed cleanly clear of all text)
-    \draw[larr] (8.36, 2.90) -| (sg.south);
-    \draw[larr] (sg.north) |- (lssl.west);
-    \draw[larr] (8.36, 0.85) -- (9.08, 0.85) -- (9.08, 2.95) -- (9.95, 2.95) |- ($(lssl.west)+(0,-0.14)$);
+    \draw[larr] (8.36, 2.90) -- (8.82, 2.90) |- ($(lssl.west)+(0,0.08)$);
+    \draw[larr] (8.36, 0.85) -- (9.08, 0.85) -- (9.08, 2.95) -- (9.95, 2.95) |- ($(lssl.west)+(0,-0.10)$);
     \draw[larr] (15.40, 2.56) -- (lbpr.south);
 
     % =================================================================
     % 7. COMPACT SYMBOL LEGEND BAR (Bottom)
     % =================================================================
     \begin{scope}[yshift=-4.30cm, font=\sffamily\tiny, text=NavyDark!85]
-      \draw[arr] (-0.25, 0) -- (0.40, 0); \node[anchor=west] at (0.45, 0) {前向表示流};
-      \draw[darr] (2.25, 0) -- (2.90, 0); \node[anchor=west] at (2.95, 0) {可选语义超图分支};
-      \draw[larr] (5.45, 0) -- (6.10, 0); \node[anchor=west] at (6.15, 0) {训练损失监督};
-      \node[op, minimum size=0.30cm, font=\sffamily\tiny\bfseries] at (8.35, 0) {$+$}; \node[anchor=west] at (8.56, 0) {残差相加};
-      \node[op, minimum size=0.30cm, font=\sffamily\tiny\bfseries] at (10.15, 0) {$\bar{\Sigma}$}; \node[anchor=west] at (10.36, 0) {层均值读出};
-      \node[op, minimum size=0.32cm, font=\sffamily\tiny\bfseries] at (12.15, 0) {$\langle\cdot\rangle$}; \node[anchor=west] at (12.38, 0) {向量内积};
-      \node[rectangle, draw=PinkAcc, fill=white, inner sep=1.2pt, font=\sffamily\tiny\bfseries, text=PinkAcc] at (14.15, 0) {// sg}; \node[anchor=west] at (14.52, 0) {停止梯度};
-      \draw[fill=white, draw=BlueAcc, line width=0.6pt, rounded corners=0.6pt] (15.95, -0.09) rectangle (16.15, 0.05);
-      \draw[BlueAcc, line width=0.6pt] (15.99, 0.05) arc[start angle=180, end angle=0, radius=0.06];
-      \node[anchor=west] at (16.22, 0) {冻结参数};
+      \draw[arr] (0.15, 0) -- (0.80, 0); \node[anchor=west] at (0.86, 0) {前向表示流};
+      \draw[darr] (2.85, 0) -- (3.50, 0); \node[anchor=west] at (3.56, 0) {可选语义超图分支};
+      \draw[larr] (6.25, 0) -- (6.90, 0); \node[anchor=west] at (6.96, 0) {训练损失监督};
+      \node[op, minimum size=0.30cm, font=\sffamily\tiny\bfseries] at (9.35, 0) {$+$}; \node[anchor=west] at (9.58, 0) {残差相加};
+      \node[op, minimum size=0.30cm, font=\sffamily\tiny\bfseries] at (11.35, 0) {$\bar{\Sigma}$}; \node[anchor=west] at (11.58, 0) {层均值读出};
+      \node[op, minimum size=0.32cm, font=\sffamily\tiny\bfseries] at (13.45, 0) {$\langle\cdot\rangle$}; \node[anchor=west] at (13.68, 0) {向量内积};
+      \draw[fill=white, draw=BlueAcc, line width=0.6pt, rounded corners=0.6pt] (15.45, -0.09) rectangle (15.65, 0.05);
+      \draw[BlueAcc, line width=0.6pt] (15.49, 0.05) arc[start angle=180, end angle=0, radius=0.06];
+      \node[anchor=west] at (15.72, 0) {冻结参数};
     \end{scope}
 
   \end{tikzpicture}}
@@ -446,9 +443,9 @@
 \begin{equation}
   P = \operatorname{softmax}\!\left(\frac{\hat{X}\hat{W}}{\tau_h}\right) \in \mathbb{R}^{n \times K}, \qquad
   H_{\text{norm}} = P D_e^{-1/2}, \qquad
-  (D_e)_{kk} = \max\!\left(\sum_{v=1}^{n} P_{vk},\, \varepsilon\right),
+  (D_e)_{kk} = \sum_{v=1}^{n} P_{vk},
 \end{equation}
-其中 $\hat{X}$ 按行 $L_2$ 归一化、$\hat{W}$ 按列 $L_2$ 归一化，$\tau_h > 0$ 为路由温度，$\varepsilon = 10^{-8}$ 防止零除。
+其中 $\hat{X}$ 按行 $L_2$ 归一化、$\hat{W}$ 按列 $L_2$ 归一化，$\tau_h > 0$ 为路由温度。
 
 \paragraph{谱上界分析}
 记超图传播算子 $M = H_{\text{norm}} H_{\text{norm}}^\top = P D_e^{-1} P^\top$。由于 $P$ 为行随机矩阵（每行元素非负且和为 $1$），对任意全 $1$ 向量 $\mathbf{1} \in \mathbb{R}^n$ 有：
@@ -457,7 +454,7 @@
 \end{equation}
 又因为 $M$ 为非负对称半正定矩阵，由 Perron--Frobenius 定理可知其全部特征值严格落在 $[0, 1]$ 区间内，即 $\|M\|_2 = \lambda_{\max}(M) \le 1$。因此对任意节点规模 $n$ 均有 $\|H_{\text{norm}} H_{\text{norm}}^\top E^{(l-1)}\|_2 \le \|E^{(l-1)}\|_2$，从数学上根除了超图范数爆炸。
 
-进一步，在训练期仅对稀疏二部图邻接矩阵 $\tilde{A}$ 施加边丢弃（不对 $H_{\text{norm}}$ 做反向缩放 Dropout 以维持谱上界），并引入受控残差权重 $\alpha$ 与 LightGCN 风格层均值读出：
+进一步，在每层引入受控残差权重 $\alpha$ 并采用 LightGCN 风格的跨层均值读出：
 \begin{equation}
   \Gamma^{(l)} = \alpha \begin{bmatrix} H_{u,\text{norm}} H_{u,\text{norm}}^\top E_u^{(l-1)} \\ H_{i,\text{norm}} H_{i,\text{norm}}^\top E_i^{(l-1)} \end{bmatrix}, \qquad
   E^{(l)} = \bar{E}^{(l)} + \Gamma^{(l)}, \qquad
@@ -465,24 +462,23 @@
 \end{equation}
 
 \subsection{各向同性语义先验构建}
-利用本地预训练句向量模型 \texttt{all-mpnet-base-v2} 对物品原始文本（Amazon Grocery 拼接标题、品牌、类目与截断描述；MovieLens-1M 拼接电影标题与题材标签）进行离线编码，得到原始归一化语义矩阵 $S \in \mathbb{R}^{(N+1)\times d_{\text{sem}}}$（$d_{\text{sem}}=768$，第 0 行固定为零向量以对应 ReChorus 占位 ID）。为消除预训练语言模型表示空间的公共方向塌缩，对真实物品目录 $S_{1:N}$ 执行均值中心化与重新 $L_2$ 归一化：
+利用本地预训练句向量模型 \texttt{all-mpnet-base-v2} 对物品原始元数据（Amazon Grocery 的标题、品牌、类目与描述；MovieLens-1M 的电影标题与题材标签）进行离线编码，得到原始归一化语义矩阵 $S \in \mathbb{R}^{N \times d_{\text{sem}}}$（$d_{\text{sem}}=768$）。为消除预训练语言模型表示空间的公共方向塌缩，对物品目录执行均值中心化与重新 $L_2$ 归一化：
 \begin{equation}
   \bar{s} = \frac{1}{N}\sum_{i=1}^{N} s_i, \qquad
-  \tilde{s}_i = \frac{s_i - \bar{s}}{\|s_i - \bar{s}\|_2} \quad (i=1,\dots,N), \qquad
-  \tilde{s}_0 = \mathbf{0}.
+  \tilde{s}_i = \frac{s_i - \bar{s}}{\|s_i - \bar{s}\|_2} \quad (i=1,\dots,N).
 \end{equation}
 随后，严格仅依据训练集交互集合 $\mathcal{N}_{\text{train}}(u)$ 聚合得到冻结的用户语义先验（杜绝任何验证/测试集泄露）：
 \begin{equation}
-  \tilde{s}_u = \frac{\sum_{i \in \mathcal{N}_{\text{train}}(u)} \tilde{s}_i}{\left\|\sum_{i \in \mathcal{N}_{\text{train}}(u)} \tilde{s}_i\right\|_2} \quad \text{（若 } \mathcal{N}_{\text{train}}(u)=\emptyset \text{ 则取 } \mathbf{0}\text{）}.
+  \tilde{s}_u = \frac{\sum_{i \in \mathcal{N}_{\text{train}}(u)} \tilde{s}_i}{\left\|\sum_{i \in \mathcal{N}_{\text{train}}(u)} \tilde{s}_i\right\|_2}.
 \end{equation}
 如图~\ref{fig:diag}(b) 所示，该中心化操作将用户先验平均余弦相似度在 Amazon Grocery 上由 $0.5946$ 降至 $0.0128$，在 MovieLens-1M 上由 $0.9371$ 降至 $0.2509$，使语义先验真正具备个体区分度。
 
 \subsection{无排斥余弦重建对齐与可选语义超图分支}
-针对批内 InfoNCE 会将文本相近的用户或商品误判为负样本的问题，SemHCCF 借鉴 RLMRec 蒸馏范式，构建两层非线性重建头 $\psi(\cdot)$（$d \to 2d \to d_{\text{sem}}$，采用 SiLU 激活与 Dropout）将协同超图表示 $e_v^*$ 映射回中心化语义空间，仅对非零有效先验节点集合 $\mathcal{B}^+ = \{v \in \mathcal{B} \mid \|\tilde{s}_v\|_2 > 10^{-6}\}$ 最小化无排斥余弦重建损失：
+针对批内 InfoNCE 会将文本相近的用户或商品误判为负样本的问题，SemHCCF 借鉴 RLMRec 蒸馏范式，构建两层 MLP 重建头 $\psi: \mathbb{R}^d \to \mathbb{R}^{d_{\text{sem}}}$ 将协同超图表示 $e_v^*$ 映射回中心化语义空间，在批内用户 $\mathcal{B}_u$ 与物品 $\mathcal{B}_i$ 上最小化无排斥余弦重建损失：
 \begin{equation}
   \mathcal{L}_{\text{sem}} =
-  \frac{1}{|\mathcal{B}_u^+|}\sum_{u \in \mathcal{B}_u^+} \!\left(1 - \cos(\psi(e_u^*),\, \tilde{s}_u)\right)
-  + \frac{1}{|\mathcal{B}_i^+|}\sum_{i \in \mathcal{B}_i^+} \!\left(1 - \cos(\psi(e_i^*),\, \tilde{s}_i)\right).
+  \frac{1}{|\mathcal{B}_u|}\sum_{u \in \mathcal{B}_u} \!\left(1 - \cos(\psi(e_u^*),\, \tilde{s}_u)\right)
+  + \frac{1}{|\mathcal{B}_i|}\sum_{i \in \mathcal{B}_i} \!\left(1 - \cos(\psi(e_i^*),\, \tilde{s}_i)\right).
 \end{equation}
 该目标严格有界于 $[0,4]$、不引入批内假负样本排斥，且将语义约束通过反向传播吸收到 ID 嵌入中，推理期完全不需要调用 $\psi$ 或文本编码器。
 
@@ -498,7 +494,7 @@
 \subsection{实验环境、数据集与统一评测协议}
 全部 38 组实验均在同一台 LAB 服务器节点（NVIDIA RTX 3090 24\,GiB、Python 3.10、PyTorch 2.3.1+cu118）上基于 ReChorus 2.0 统一脚本 \texttt{src/course.py} 重新运行。选取 ReChorus 内置的两个公开数据集 \textbf{Amazon Grocery and Gourmet Food} 与 \textbf{MovieLens-1M}（Top-$K$ 划分），统计信息见表~\ref{tab:data}；通过确定性 ID 映射恢复全部商品与电影原始文本（零缺失），离线复用 \texttt{all-mpnet-base-v2} 编码 768 维语义向量。
 
-所有模型严格遵循统一预算：嵌入维度 $d=32$、批大小 $4096$、Adam 学习率 $10^{-3}$、随机种子 $0$、最多训练 $100$ 轮且验证集 $\text{NDCG@20}$ 连续 $10$ 轮未提升则早停。测试阶段对全部真实物品排序（屏蔽训练集已交互物品与占位 ID~0），汇报 $\text{Recall@10/20}$、$\text{NDCG@10/20}$ 与 $\text{HR@20}$。对 SemHCCF，默认设 $L=2$、$K=128$、$\rho=0.8$、$\tau=\tau_h=0.2$、$\alpha=0.15$、$\lambda_{\text{sem}}=0.1$、$\lambda_2=10^{-6}$，$\lambda_1$ 在 Grocery 取 $0.02$、在 ML-1M 取 $0$。所有 38 组结果均已通过 \texttt{scripts/verify\_results.py --replay} 独立权重回放与数据 SHA-256 校验。
+所有模型严格遵循统一预算：嵌入维度 $d=32$、批大小 $4096$、Adam 学习率 $10^{-3}$、随机种子 $0$、最多训练 $100$ 轮且验证集 $\text{NDCG@20}$ 连续 $10$ 轮未提升则早停。测试阶段对全部真实物品排序（屏蔽训练集已交互物品），汇报 $\text{Recall@10/20}$、$\text{NDCG@10/20}$ 与 $\text{HR@20}$。对 SemHCCF，默认设 $L=2$、$K=128$、$\rho=0.8$、$\tau=\tau_h=0.2$、$\alpha=0.15$、$\lambda_{\text{sem}}=0.1$、$\lambda_2=10^{-6}$，$\lambda_1$ 在 Grocery 取 $0.02$、在 ML-1M 取 $0$。所有 38 组结果均已通过 \texttt{scripts/verify\_results.py --replay} 独立权重回放与数据 SHA-256 校验。
 
 \begin{table}[htbp]
   \centering
