@@ -117,7 +117,7 @@ def fig3_main_comparison(summary):
 
     # Panel A: Amazon Grocery
     g_tags = ["BUIR", "NeuMF", "BPRMF", "DirectAU", "HCCF", "LightGCN", "SemHCCF", "SemH256"]
-    g_names = ["BUIR", "NeuMF", "BPRMF", "DirectAU", "HCCF", "LightGCN", "SemHCCF-128", "SemHCCF-256"]
+    g_names = ["BUIR", "NeuMF", "BPRMF", "DirectAU", "HCCF", "LightGCN", "SemHCCF", "SemHCCF\n($K_h$=256)"]
     g_ndcg = [summary[("grocery", t)]["test_NDCG@20"] for t in g_tags]
     g_rec = [summary[("grocery", t)]["test_RECALL@20"] for t in g_tags]
     x = np.arange(len(g_tags))
@@ -148,7 +148,7 @@ def fig3_main_comparison(summary):
 
     # Panel B: MovieLens-1M
     m_tags = ["DirectAU", "HCCF", "BUIR", "LightGCN", "SemNorm", "NeuMF", "SemAddHyper", "BPRMF"]
-    m_names = ["DirectAU", "HCCF", "BUIR", "LightGCN", "SemNorm", "NeuMF", "SemHCCF(双超图)", "BPRMF"]
+    m_names = ["DirectAU", "HCCF", "BUIR", "LightGCN", "SemHCCF\nw/o Sem", "NeuMF", "SemHCCF\n-Dual", "BPRMF"]
     m_ndcg = [summary[("ml1m", t)]["test_NDCG@20"] for t in m_tags]
     m_rec = [summary[("ml1m", t)]["test_RECALL@20"] for t in m_tags]
     x2 = np.arange(len(m_tags))
@@ -186,9 +186,9 @@ def fig4_val_curves(curves):
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.6, 3.8), dpi=300)
 
     g_specs = [
-        ("SemHCCF", "SemHCCF (默认)", C_TEAL, 2.3, "-"),
-        ("SemNorm", "SemNorm (仅谱归一化)", C_LIGHT, 1.8, "--"),
-        ("HCCF", "HCCF (原版)", C_ORANGE, 2.0, "-"),
+        ("SemHCCF", "SemHCCF", C_TEAL, 2.3, "-"),
+        ("SemNorm", "SemHCCF w/o Sem", C_LIGHT, 1.8, "--"),
+        ("HCCF", "HCCF（原版）", C_ORANGE, 2.0, "-"),
         ("LightGCN", "LightGCN", C_BLUE, 1.6, "-."),
         ("DirectAU", "DirectAU", C_PURPLE, 1.4, ":"),
         ("BPRMF", "BPRMF", C_GRAY, 1.3, ":"),
@@ -205,9 +205,9 @@ def fig4_val_curves(curves):
     ax1.legend(frameon=False, loc="lower right", ncol=2, fontsize=8)
 
     m_specs = [
-        ("SemAddHyper", "SemHCCF (双超图+融合)", C_TEAL, 2.3, "-"),
-        ("SemNorm", "SemNorm (仅谱归一化)", C_LIGHT, 1.8, "--"),
-        ("HCCF", "HCCF (原版)", C_ORANGE, 2.0, "-"),
+        ("SemAddHyper", "SemHCCF-Dual", C_TEAL, 2.3, "-"),
+        ("SemNorm", "SemHCCF w/o Sem", C_LIGHT, 1.8, "--"),
+        ("HCCF", "HCCF（原版）", C_ORANGE, 2.0, "-"),
         ("BPRMF", "BPRMF", C_DARK, 1.7, "-."),
         ("NeuMF", "NeuMF", C_PURPLE, 1.5, ":"),
         ("LightGCN", "LightGCN", C_BLUE, 1.6, "-."),
@@ -233,7 +233,7 @@ def fig5_ablation(summary):
     fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.6, 3.8), dpi=300)
 
     g_tags = ["noSSL", "HCCF", "SemNoSSL", "SemNorm", "SemAddHyper", "SemHCCF"]
-    g_lbls = ["HCCF\n(无对比)", "HCCF\n(原版)", "SemHCCF\n(无图对比)", "SemNorm\n(仅谱归一化)", "SemAddHyper\n(硬语义融合)", "SemHCCF\n(默认最优)"]
+    g_lbls = ["HCCF\nw/o SSL", "HCCF\n（原版）", "SemHCCF\nw/o SSL", "SemHCCF\nw/o Sem", "SemHCCF\n-Dual", "SemHCCF\n（默认）"]
     g_ndcg = [summary[("grocery", t)]["test_NDCG@20"] for t in g_tags]
     cols_g = [C_GRAY, C_ORANGE, C_PURPLE, C_BLUE, C_PINK, C_TEAL]
     x1 = np.arange(len(g_tags))
@@ -248,7 +248,7 @@ def fig5_ablation(summary):
         ax1.text(b.get_x() + b.get_width() / 2, v + 0.0005, f"{v:.5f}", ha="center", va="bottom", fontsize=8, fontweight="bold")
 
     m_tags = ["HCCF", "SemSSL001", "SemHCCF", "SemNorm", "SemAddHyper"]
-    m_lbls = ["HCCF\n(原版)", "SemSSL001\n(ssl=0.001)", "SemHCCF\n(仅重建对齐)", "SemNorm\n(仅谱归一化)", "SemAddHyper\n(双超图+融合)"]
+    m_lbls = ["HCCF\n（原版）", "SemHCCF\n($\\lambda_1=10^{-3}$)", "SemHCCF\n（仅重建）", "SemHCCF\nw/o Sem", "SemHCCF\n-Dual"]
     m_ndcg = [summary[("ml1m", t)]["test_NDCG@20"] for t in m_tags]
     cols_m = [C_ORANGE, C_PURPLE, C_LIGHT, C_BLUE, C_TEAL]
     x2 = np.arange(len(m_tags))
@@ -275,7 +275,7 @@ def fig6_hyperparams(summary):
         ("语义重建权重 $\\lambda_{\\mathrm{sem}}$",
          ["0.00", "0.02", "0.05", "0.10", "0.30"],
          ["SemNorm", "SemReg002", "SemReg005", "SemHCCF", "SemReg03"]),
-        ("超边数量 $K$",
+        ("超边数量 $K_h$",
          ["64", "128", "256"],
          ["SemH64", "SemHCCF", "SemH256"]),
         ("超图残差权重 $\\alpha$",
