@@ -1,0 +1,485 @@
+\documentclass[11pt,a4paper]{ctexart}
+
+\usepackage[margin=2.2cm]{geometry}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{booktabs,multirow,array}
+\usepackage{graphicx}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,fit,backgrounds,calc}
+\usepackage{enumitem}
+\usepackage{caption}
+\usepackage{placeins}
+\usepackage{hyperref}
+
+% ---- Fonts (Noto CJK installed on system) ----
+\setCJKmainfont{Noto Serif CJK SC}[BoldFont=Noto Serif CJK SC Bold,ItalicFont=AR PL UKai CN]
+\setCJKsansfont{Noto Sans CJK SC}
+\setmainfont{DejaVu Serif}
+\setsansfont{DejaVu Sans}
+
+% ---- Academic Color Palette ----
+\definecolor{TealMain}{HTML}{00726A}
+\definecolor{NavyDark}{HTML}{1B3A4B}
+\definecolor{OrangeAcc}{HTML}{D95F02}
+\definecolor{BlueAcc}{HTML}{3B6FB6}
+\definecolor{PinkAcc}{HTML}{C0396B}
+\definecolor{WashBg}{HTML}{EAF4F2}
+\definecolor{WarmBg}{HTML}{FDF2E9}
+\definecolor{BlueBg}{HTML}{EEF3FA}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=NavyDark,
+  urlcolor=TealMain,
+  citecolor=BlueAcc,
+  pdftitle={基于 ReChorus 的超图对比协同过滤复现与语义对齐谱归一化改进（SemHCCF）}
+}
+
+\captionsetup{font=small,labelfont=bf,skip=6pt}
+\setlist{nosep,leftmargin=1.8em}
+\setlength{\parskip}{3pt}
+\linespread{1.22}
+
+\title{\vspace{-1.0cm}\textbf{\Large 基于 ReChorus 的超图对比协同过滤复现与\\[4pt]语义对齐谱归一化改进（SemHCCF）}}
+\author{
+  曾俊杰（24334005）\quad 李汉烽（24334067）\\[4pt]
+  \small 机器学习课程期末大作业\quad 基于 ReChorus 2.0 推荐框架
+}
+\date{2026 年 12 月}
+
+\begin{document}
+\maketitle
+\vspace{-0.6cm}
+
+\begin{abstract}
+\noindent 图协同过滤模型常受限于交互稀疏与局部邻域过平滑。本文基于 ReChorus 复现超图对比协同过滤模型 HCCF（SIGIR'22），并在统一全量排序协议下与 LightGCN、DirectAU、BPRMF、NeuMF、BUIR 在 Amazon Grocery 和 MovieLens-1M 上开展对比。定量诊断揭示原版 HCCF 存在两项核心瓶颈：（1）未归一化超图传播 $H H^\top E$ 引发谱范数爆炸，第 2 层超图嵌入范数达局部图卷积的 $6.4\times \sim 9.0\times$，淹没细粒度局部信号；（2）纯 ID 建模缺少内容先验，而直接池化预训练文本嵌入存在高达 $0.9371$ 的余弦各向异性，套用批内对比损失会造成假负样本排斥。为此，本文受 GraphGPT 与 RLMRec 启发提出 \textbf{SemHCCF}，通过余弦 Softmax 路由与对称超边度归一化严格约束超图算子谱范数 $\le 1$，结合均值中心化与无排斥余弦重建实现训练期语义蒸馏与推理期零额外开销，并提供可选语义超图分支。经 38 组独立权重回放核验实验，SemHCCF 在 Amazon Grocery 上取得 $\text{NDCG@20}=0.02819$（$K=256$ 达 $0.02854$），较原版 HCCF 提升 $13.5\%$、较最强基线 LightGCN 提升 $10.1\%$（对全部 6 个对比模型 95\% 配对 Bootstrap 均显著）；在 MovieLens-1M 上双超图变体取得全场最高 $\text{HR@20}=0.41150$ 与 $\text{Recall@20}=0.10941$，$\text{NDCG@20}=0.09335$ 较原版 HCCF 提升 $34.7\%$、较 LightGCN 提升 $17.6\%$。
+
+\medskip
+\noindent\textbf{关键词：}推荐系统；协同过滤；超图神经网络；谱归一化；语义对齐；ReChorus
+\end{abstract}
+
+% ====================================================================
+\section{背景介绍与问题动机}
+% ====================================================================
+
+\subsection{研究背景}
+隐式反馈下的 Top-$K$ 协同过滤（CF）是推荐系统的核心范式。以 LightGCN 为代表的二部图卷积模型通过多跳消息传递显著优于传统矩阵分解（BPRMF），但仍受限于两类瓶颈：真实交互高度稀疏导致局部邻域难以捕捉跨社区高阶依赖；堆叠多层图卷积又易引发表示过平滑。为此，Xia 等人提出超图对比协同过滤 \textbf{HCCF}（SIGIR'22），将局部二部图卷积、可学习全局超图传播与图--超图跨视图对比学习相结合。本项目以 ReChorus 2.0 为统一平台，先完成原版 HCCF 与五种同类基线的全量排序复现对比，再基于定量诊断提出改进模型 \textbf{SemHCCF}。
+
+\subsection{复现观察、定量诊断与改进启发}
+在统一预算（32 维嵌入、4096 批大小、全量物品排序）下复现原版 HCCF 后，我们观察到两项反常现象：（1）在 Amazon Grocery 消融中，完整 HCCF（$\text{NDCG@20}=0.02484$）反而不及纯图分支 \texttt{noHyper}（$0.02697$）；（2）在 MovieLens-1M 上，原版 HCCF（$0.06928$）在六个模型中仅居第 5。逐层权重与嵌入几何诊断（图~\ref{fig:diag}）定位出两项根因：
+
+\begin{enumerate}
+  \item \textbf{未归一化超图卷积的谱范数爆炸}：原版 HCCF 以 $H H^\top E$ 直接传播且未做超边度归一化，算子谱范数随节点数膨胀。实测原版 HCCF 在 Grocery 上 L1/L2 超图嵌入 $L_2$ 范数均值达局部 GCN 的 $5.2\times/6.4\times$；在 ML-1M 上更达 $8.5\times/9.0\times$，用户--物品范数失衡达 $10.4\times$（$0.690$ vs.\ $7.183$），低秩超图项占据超 90\% 能量并淹没局部协同信号。
+  \item \textbf{纯 ID 稀疏瓶颈与语义各向异性陷阱}：受 GraphGPT 语义投影与 RLMRec（WWW'24）表征蒸馏启发，我们以冻结编码器 \texttt{all-mpnet-base-v2} 引入元数据语义先验；但实测表明，原始文本嵌入经用户历史池化后产生严重余弦各向异性（ML-1M 均值 $0.9371$，Grocery 均值 $0.5946$）。若直接施加批内 InfoNCE 对齐，相似用户会被当成假负样本排斥。
+\end{enumerate}
+
+据此，我们提出 \textbf{SemHCCF}：以\textbf{谱归一化超图路由}消除范数爆炸，以\textbf{均值中心化 + 无排斥余弦重建对齐}在推理零开销下安全蒸馏文本语义。
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig1_diagnostics.pdf}
+  \caption{原版 HCCF 与原始语义先验的两项定量诊断：(a) 原版 HCCF 在 L1/L2 层出现 $5.2\times \sim 9.0\times$ 的超图/GCN 范数爆炸，SemHCCF 谱归一化将其稳定在 $0.33\times/0.14\times$；(b) 均值中心化显著消除用户语义先验的余弦各向异性。}
+  \label{fig:diag}
+\end{figure}
+
+% ====================================================================
+\section{原版 HCCF 方法论与 ReChorus 复现}
+% ====================================================================
+
+\subsection{符号定义与问题形式化}
+设用户集合为 $\mathcal{U}$（$|\mathcal{U}|=M$），物品集合为 $\mathcal{I}$（$|\mathcal{I}|=N$），训练集隐式反馈交互矩阵为 $R \in \{0,1\}^{M \times N}$。构造对称二部图邻接矩阵及其对称归一化形式：
+\begin{equation}
+  A = \begin{pmatrix} 0 & R \\ R^\top & 0 \end{pmatrix}, \qquad
+  \tilde{A} = D^{-1/2} A D^{-1/2},
+\end{equation}
+其中 $D$ 为节点度对角矩阵。令初始可学习嵌入矩阵为 $E^{(0)} = [E_u^{(0)};\, E_i^{(0)}] \in \mathbb{R}^{(M+N)\times d}$，$d$ 为隐空间维度。推荐模型的目标是对任意用户 $u \in \mathcal{U}$ 与未交互候选物品 $i \in \mathcal{I}\setminus\mathcal{N}_{\text{train}}(u)$ 计算偏好得分 $\hat{y}_{u,i} = (e_u^*)^\top e_i^*$ 并按降序输出 Top-$K$ 列表。
+
+\subsection{双视图局部--全局传播}
+原版 HCCF 在每一层 $l \in \{1,\dots,L\}$ 并行执行局部图卷积与全局超图传播：
+\begin{align}
+  \bar{E}^{(l)} &= \operatorname{DropEdge}(\tilde{A},\, \rho)\, E^{(l-1)}, \\
+  H_u &= E_u^{(0)} W_u \in \mathbb{R}^{M \times K}, \qquad H_i = E_i^{(0)} W_i \in \mathbb{R}^{N \times K}, \\
+  \Gamma_u^{(l)} &= \tilde{H}_u \left(\tilde{H}_u^\top E_u^{(l-1)}\right), \qquad
+  \Gamma_i^{(l)} = \tilde{H}_i \left(\tilde{H}_i^\top E_i^{(l-1)}\right),
+\end{align}
+其中 $W_u, W_i \in \mathbb{R}^{d \times K}$ 为可学习超边投影矩阵，$K$ 为隐式超边数量，$\rho \in (0,1]$ 为边保留率，$\tilde{H}_u, \tilde{H}_i$ 为经 Dropout 扰动后的超图关联矩阵。两视图在每层直接相加并经跨层求和读出最终表示：
+\begin{equation}
+  E^{(l)} = \bar{E}^{(l)} + \Gamma^{(l)}, \qquad
+  \Gamma^{(l)} = [\Gamma_u^{(l)};\, \Gamma_i^{(l)}], \qquad
+  E^* = \sum_{l=0}^{L} E^{(l)}.
+\end{equation}
+从上式可见，由于 $H_u$ 未经超边度归一化，矩阵乘积 $H_u H_u^\top$ 的谱半径缺乏上界约束；当训练中嵌入逐渐聚集时，$\|\Gamma^{(l)}\|_2$ 迅速超过 $\|\bar{E}^{(l)}\|_2$ 数倍，进而破坏层间求和表示的尺度平衡。
+
+\subsection{跨视图对比学习与联合目标}
+为利用全局超图结构指导局部协同表示，HCCF 对每层的局部图嵌入 $\bar{E}^{(l)}$（施加停止梯度 $\operatorname{sg}(\cdot)$）与超图嵌入 $\Gamma^{(l)}$ 在批内去重用户 $\mathcal{B}_u$ 与正例物品 $\mathcal{B}_i$ 上施加 InfoNCE 对比损失：
+\begin{equation}
+  \mathcal{L}_{\text{SSL}} = \sum_{l=1}^{L} \left[
+    \mathcal{L}_{\text{InfoNCE}}\!\left(\operatorname{sg}(\bar{E}_u^{(l)}),\, \Gamma_u^{(l)};\, \mathcal{B}_u\right)
+    + \mathcal{L}_{\text{InfoNCE}}\!\left(\operatorname{sg}(\bar{E}_i^{(l)}),\, \Gamma_i^{(l)};\, \mathcal{B}_i\right)
+  \right],
+\end{equation}
+其中单侧对比项采用数值稳定的交叉熵形式（温度系数 $\tau$，帽子符号 $\hat{z}=z/\|z\|_2$）：
+\begin{equation}
+  \mathcal{L}_{\text{InfoNCE}}(Z_1, Z_2; \mathcal{B}) =
+  -\frac{1}{|\mathcal{B}|}\sum_{v \in \mathcal{B}}
+  \log \frac{\exp\!\left(\hat{z}_{1,v}^\top \hat{z}_{2,v} / \tau\right)}
+            {\sum_{v' \in \mathcal{B}} \exp\!\left(\hat{z}_{1,v}^\top \hat{z}_{2,v'} / \tau\right)}.
+\end{equation}
+结合成对排序损失 $\mathcal{L}_{\text{BPR}} = -\frac{1}{|\mathcal{O}|}\sum_{(u,i^+,i^-)\in\mathcal{O}} \log \sigma(\hat{y}_{u,i^+} - \hat{y}_{u,i^-})$ 与显式平方 $L_2$ 正则，原版 HCCF 的总训练目标为：
+\begin{equation}
+  \mathcal{L}_{\text{HCCF}} = \mathcal{L}_{\text{BPR}} + \lambda_1 \mathcal{L}_{\text{SSL}} + \lambda_2 \|\Theta\|_2^2.
+\end{equation}
+在 ReChorus 复现中，我们实现了基于 GPU 排序集合拒绝采样的统一训练与全量排序评估器 \texttt{HCCFRunner}，屏蔽占位 ID~0 与用户训练集已交互物品，保证 HCCF 与全部基线在同一正负样本流与全库排序口径下严格可比。
+
+% ====================================================================
+\section{创新改进方法：SemHCCF}
+% ====================================================================
+
+\subsection{总体架构}
+为同时根治原版 HCCF 的超图谱爆炸问题并安全引入预训练文本语义，本文提出 \textbf{SemHCCF}，其完整架构如图~\ref{fig:arch} 所示。模型在训练阶段由三条协同路径构成：（1）局部二部图卷积分支；（2）谱归一化结构超图路由分支（及可选语义引导超图分支）；（3）离线冻结文本编码器驱动的均值中心化语义重建对齐分支。推理阶段仅保留前两条协同嵌入路径的层均值输出，执行纯向量点积检索，与原版 HCCF 具有相同的线上推理复杂度。
+
+\begin{figure}[htbp]
+  \centering
+  \resizebox{\textwidth}{!}{%
+  \begin{tikzpicture}[
+    font=\sffamily\small,
+    box/.style={draw=NavyDark, rounded corners=3pt, minimum height=0.88cm, align=center, fill=white, line width=0.85pt, inner sep=5pt},
+    tealbox/.style={box, draw=TealMain, fill=WashBg, line width=1pt},
+    orangebox/.style={box, draw=OrangeAcc, fill=WarmBg, line width=1pt},
+    bluebox/.style={box, draw=BlueAcc, fill=BlueBg, line width=1pt},
+    loss/.style={draw=PinkAcc, rounded corners=8pt, fill=white, text=PinkAcc, font=\sffamily\footnotesize\bfseries, inner sep=4.5pt, line width=0.9pt},
+    arr/.style={-{Stealth[length=2.3mm]}, line width=0.9pt, draw=NavyDark},
+    darr/.style={-{Stealth[length=2.3mm]}, line width=0.9pt, draw=BlueAcc, dashed}
+  ]
+    % Deterministic coordinates (cm) to guarantee zero crossings
+    \node[box, minimum width=2.2cm] (ego) at (0, 0.75) {初始嵌入 $E^{(0)}$\\二部图 $\tilde{A}$};
+
+    \node[orangebox, minimum width=4.3cm] (gcn) at (4.65, 1.55) {局部二部图卷积\\$\bar{E}^{(l)} = \operatorname{DropEdge}(\tilde{A},\rho) E^{(l-1)}$};
+    \node[tealbox, minimum width=4.3cm] (hg) at (4.65, -0.05) {谱归一化结构超图路由\\$H_{\mathrm{norm}} = \operatorname{softmax}(\hat{E}\hat{W}/\tau_h) D_e^{-1/2}$\\$\Gamma^{(l)} = \alpha H_{\mathrm{norm}} H_{\mathrm{norm}}^\top E^{(l-1)}$};
+    \node[bluebox, dashed, minimum width=4.3cm] (semhg) at (4.65, -2.15) {可选：语义超图 + 残差融合\\（\texttt{SemAddHyper}，适配 ML-1M）};
+
+    \node[loss] (lssl) at (10.05, 2.75) {$\mathcal{L}_{\mathrm{SSL}}$（图--超图 InfoNCE）};
+    \node[tealbox, minimum width=2.8cm] (pool) at (10.05, 0.85) {逐层残差聚合与\\层均值读出\\$E^* = \frac{1}{L+1}\sum_{l=0}^L E^{(l)}$};
+
+    \node[loss] (lbpr) at (14.70, 2.75) {$\mathcal{L}_{\mathrm{BPR}} + \lambda_2\|\Theta\|_2^2$};
+    \node[box, draw=TealMain, minimum width=2.9cm] (score) at (14.70, 1.45) {全量排序打分\\$\hat{y}_{u,i}=(e_u^*)^\top e_i^*$\\{\scriptsize\color{TealMain}推理零 LLM 开销}};
+
+    % Semantic alignment branch (bottom-right)
+    \node[bluebox, minimum width=3.1cm] (recon) at (14.70, -0.25) {轻量重建头 $\psi(\cdot)$\\MLP: $d \to 2d \to d_{\mathrm{sem}}$};
+    \node[loss] (lsem) at (10.05, -1.10) {$\mathcal{L}_{\mathrm{sem}}$（无排斥余弦重建）};
+    \node[bluebox, minimum width=3.1cm] (semfeat) at (14.70, -2.15) {冻结文本编码（离线）\\{\scriptsize\texttt{all-mpnet-base-v2}}\\均值中心化 + 训练集池化 $\tilde{s}_v$};
+
+    % Collaborative arrows
+    \draw[arr] (ego.east) -- (1.75, 0.75) |- (gcn.west);
+    \draw[arr] (ego.east) -- (1.75, 0.75) |- (hg.west);
+    \draw[arr] (gcn.east) -- (7.55, 1.55) |- ($(pool.west)+(0,0.28)$);
+    \draw[arr] (hg.east) -- (7.55, -0.05) |- ($(pool.west)+(0,-0.25)$);
+    \draw[darr] (semhg.east) -- (7.95, -2.15) -- (7.95, 0.35) -- ($(pool.west)+(0,-0.50)$);
+
+    % SSL loss arrows (cleanly routed around gcn/hg)
+    \draw[arr] (gcn.north) |- (lssl.west);
+    \draw[arr] ($(hg.east)+(0,0.38)$) -- (7.25, 0.33) -- (7.25, 2.45) -| ($(lssl.south)+(-0.9,0)$);
+
+    % Scoring & reconstruction arrows
+    \draw[arr] (pool.east) -- (12.20, 0.85) |- (score.west);
+    \draw[arr] (score.north) -- (lbpr.south);
+    \draw[arr] (pool.east) -- (12.20, 0.85) |- (recon.west);
+
+    % Semantic reconstruction loss arrows (clean corridor between recon & semfeat)
+    \draw[arr] (recon.south) |- ($(lsem.east)+(0,0.10)$);
+    \draw[arr] (semfeat.north) |- ($(lsem.east)+(0,-0.10)$);
+
+    % Optional semantic hypergraph feed (straight horizontal corridor below lsem)
+    \draw[darr] (semfeat.west) -- (semhg.east);
+
+    % Dashed frame for training-only semantic distillation
+    \begin{scope}[on background layer]
+      \node[draw=BlueAcc, dashed, rounded corners=5pt, fill=BlueBg!45, inner sep=8pt,
+            fit=(recon)(semfeat)(lsem),
+            label={[font=\sffamily\scriptsize\bfseries,text=BlueAcc]below:训练期语义对齐蒸馏模块（推理期完全移除）}] {};
+    \end{scope}
+  \end{tikzpicture}}
+  \caption{SemHCCF 总体模型架构。结构侧通过谱归一化超图路由与层均值聚合保证数值稳定；语义侧在训练期以无排斥余弦重建注入文本先验，推理期完全移除文本模块并仅执行协同嵌入点积打分。}
+  \label{fig:arch}
+\end{figure}
+
+\subsection{谱归一化超图路由与层均值聚合}
+为消除原版 HCCF 中未归一化超图关联矩阵的谱爆炸，SemHCCF 将节点到超边的分配改写为温度缩放的余弦 Softmax 软路由，并引入对称超边度归一化。对任意节点特征矩阵 $X \in \mathbb{R}^{n \times d}$（分别取 $E_u^{(0)}$ 与 $E_i^{(0)}$）与可学习超边原型矩阵 $W \in \mathbb{R}^{d \times K}$，定义：
+\begin{equation}
+  P = \operatorname{softmax}\!\left(\frac{\hat{X}\hat{W}}{\tau_h}\right) \in \mathbb{R}^{n \times K}, \qquad
+  H_{\text{norm}} = P D_e^{-1/2}, \qquad
+  (D_e)_{kk} = \max\!\left(\sum_{v=1}^{n} P_{vk},\, \varepsilon\right),
+\end{equation}
+其中 $\hat{X}$ 按行 $L_2$ 归一化、$\hat{W}$ 按列 $L_2$ 归一化，$\tau_h > 0$ 为路由温度，$\varepsilon = 10^{-8}$ 防止零除。
+
+\paragraph{谱上界分析}
+记超图传播算子 $M = H_{\text{norm}} H_{\text{norm}}^\top = P D_e^{-1} P^\top$。由于 $P$ 为行随机矩阵（每行元素非负且和为 $1$），对任意全 $1$ 向量 $\mathbf{1} \in \mathbb{R}^n$ 有：
+\begin{equation}
+  M \mathbf{1} = P D_e^{-1} (P^\top \mathbf{1}) = P D_e^{-1} (D_e \mathbf{1}) = P \mathbf{1} = \mathbf{1}.
+\end{equation}
+又因为 $M$ 为非负对称半正定矩阵，由 Perron--Frobenius 定理可知其全部特征值严格落在 $[0, 1]$ 区间内，即 $\|M\|_2 = \lambda_{\max}(M) \le 1$。因此对任意节点规模 $n$ 均有 $\|H_{\text{norm}} H_{\text{norm}}^\top E^{(l-1)}\|_2 \le \|E^{(l-1)}\|_2$，从数学上根除了超图范数爆炸。
+
+进一步，在训练期仅对稀疏二部图邻接矩阵 $\tilde{A}$ 施加边丢弃（不对 $H_{\text{norm}}$ 做反向缩放 Dropout 以维持谱上界），并引入受控残差权重 $\alpha$ 与 LightGCN 风格层均值读出：
+\begin{equation}
+  \Gamma^{(l)} = \alpha \begin{bmatrix} H_{u,\text{norm}} H_{u,\text{norm}}^\top E_u^{(l-1)} \\ H_{i,\text{norm}} H_{i,\text{norm}}^\top E_i^{(l-1)} \end{bmatrix}, \qquad
+  E^{(l)} = \bar{E}^{(l)} + \Gamma^{(l)}, \qquad
+  E^* = \frac{1}{L+1}\sum_{l=0}^{L} E^{(l)}.
+\end{equation}
+
+\subsection{各向同性语义先验构建}
+利用本地预训练句向量模型 \texttt{all-mpnet-base-v2} 对物品原始文本（Amazon Grocery 拼接标题、品牌、类目与截断描述；MovieLens-1M 拼接电影标题与题材标签）进行离线编码，得到原始归一化语义矩阵 $S \in \mathbb{R}^{(N+1)\times d_{\text{sem}}}$（$d_{\text{sem}}=768$，第 0 行固定为零向量以对应 ReChorus 占位 ID）。为消除预训练语言模型表示空间的公共方向塌缩，对真实物品目录 $S_{1:N}$ 执行均值中心化与重新 $L_2$ 归一化：
+\begin{equation}
+  \bar{s} = \frac{1}{N}\sum_{i=1}^{N} s_i, \qquad
+  \tilde{s}_i = \frac{s_i - \bar{s}}{\|s_i - \bar{s}\|_2} \quad (i=1,\dots,N), \qquad
+  \tilde{s}_0 = \mathbf{0}.
+\end{equation}
+随后，严格仅依据训练集交互集合 $\mathcal{N}_{\text{train}}(u)$ 聚合得到冻结的用户语义先验（杜绝任何验证/测试集泄露）：
+\begin{equation}
+  \tilde{s}_u = \frac{\sum_{i \in \mathcal{N}_{\text{train}}(u)} \tilde{s}_i}{\left\|\sum_{i \in \mathcal{N}_{\text{train}}(u)} \tilde{s}_i\right\|_2} \quad \text{（若 } \mathcal{N}_{\text{train}}(u)=\emptyset \text{ 则取 } \mathbf{0}\text{）}.
+\end{equation}
+如图~\ref{fig:diag}(b) 所示，该中心化操作将用户先验平均余弦相似度在 Amazon Grocery 上由 $0.5946$ 降至 $0.0128$，在 MovieLens-1M 上由 $0.9371$ 降至 $0.2509$，使语义先验真正具备个体区分度。
+
+\subsection{无排斥余弦重建对齐与可选语义超图分支}
+针对批内 InfoNCE 会将文本相近的用户或商品误判为负样本的问题，SemHCCF 借鉴 RLMRec 蒸馏范式，构建两层非线性重建头 $\psi(\cdot)$（$d \to 2d \to d_{\text{sem}}$，采用 SiLU 激活与 Dropout）将协同超图表示 $e_v^*$ 映射回中心化语义空间，仅对非零有效先验节点集合 $\mathcal{B}^+ = \{v \in \mathcal{B} \mid \|\tilde{s}_v\|_2 > 10^{-6}\}$ 最小化无排斥余弦重建损失：
+\begin{equation}
+  \mathcal{L}_{\text{sem}} =
+  \frac{1}{|\mathcal{B}_u^+|}\sum_{u \in \mathcal{B}_u^+} \!\left(1 - \cos(\psi(e_u^*),\, \tilde{s}_u)\right)
+  + \frac{1}{|\mathcal{B}_i^+|}\sum_{i \in \mathcal{B}_i^+} \!\left(1 - \cos(\psi(e_i^*),\, \tilde{s}_i)\right).
+\end{equation}
+该目标严格有界于 $[0,4]$、不引入批内假负样本排斥，且将语义约束通过反向传播吸收到 ID 嵌入中，推理期完全不需要调用 $\psi$ 或文本编码器。
+
+此外，针对交互较稠密、物品按题材聚类明显的场景，SemHCCF 提供可选的\textbf{语义引导超图与尺度匹配残差融合分支}（记为 \texttt{SemAddHyper}）：经两层投影器 $\phi: \mathbb{R}^{d_{\text{sem}}} \to \mathbb{R}^d$ 将 $\tilde{s}_v$ 映射为低维语义向量 $q_v$，按与式~(9) 相同的谱归一化规则构造语义超图 $H_{\text{sem}}$ 并与结构超图残差叠加；在最终读出处叠加与节点自身范数匹配的轻量语义方向残差 $e_v^{\text{out}} = e_v^* + \beta \|e_v^*\|_2 \cdot \hat{q}_v$（$\beta=0.1$）。最终联合训练损失为：
+\begin{equation}
+  \mathcal{L}_{\text{SemHCCF}} = \mathcal{L}_{\text{BPR}} + \lambda_1 \mathcal{L}_{\text{SSL}} + \lambda_{\text{sem}} \mathcal{L}_{\text{sem}} + \lambda_2 \|\Theta\|_2^2.
+\end{equation}
+
+% ====================================================================
+\section{实验设置与结果分析}
+% ====================================================================
+
+\subsection{实验环境、数据集与统一评测协议}
+全部 38 组实验均在同一台 LAB 服务器节点（NVIDIA RTX 3090 24\,GiB、Python 3.10、PyTorch 2.3.1+cu118）上基于 ReChorus 2.0 统一脚本 \texttt{src/course.py} 重新运行。选取 ReChorus 内置的两个公开数据集 \textbf{Amazon Grocery and Gourmet Food} 与 \textbf{MovieLens-1M}（Top-$K$ 划分），统计信息见表~\ref{tab:data}；通过确定性 ID 映射恢复全部商品与电影原始文本（零缺失），离线复用 \texttt{all-mpnet-base-v2} 编码 768 维语义向量。
+
+所有模型严格遵循统一预算：嵌入维度 $d=32$、批大小 $4096$、Adam 学习率 $10^{-3}$、随机种子 $0$、最多训练 $100$ 轮且验证集 $\text{NDCG@20}$ 连续 $10$ 轮未提升则早停。测试阶段对全部真实物品排序（屏蔽训练集已交互物品与占位 ID~0），汇报 $\text{Recall@10/20}$、$\text{NDCG@10/20}$ 与 $\text{HR@20}$。对 SemHCCF，默认设 $L=2$、$K=128$、$\rho=0.8$、$\tau=\tau_h=0.2$、$\alpha=0.15$、$\lambda_{\text{sem}}=0.1$、$\lambda_2=10^{-6}$，$\lambda_1$ 在 Grocery 取 $0.02$、在 ML-1M 取 $0$。所有 38 组结果均已通过 \texttt{scripts/verify\_results.py --replay} 独立权重回放与数据 SHA-256 校验。
+
+\begin{table}[htbp]
+  \centering
+  \caption{实验数据集统计（ReChorus 内置数据集，全量物品排序协议）}
+  \label{tab:data}
+  \small
+  \begin{tabular}{lrrrrrr}
+    \toprule
+    数据集 & 用户数 $|\mathcal{U}|$ & 物品数 $|\mathcal{I}|$ & 训练交互数 & 验证交互数 & 测试交互数 & 交互稀疏度 \\
+    \midrule
+    Amazon Grocery & 14,681 & 8,713 & 121,892 & 14,681 & 14,681 & 99.88\% \\
+    MovieLens-1M   &  6,032 & 3,125 & 568,761 &  2,562 &  2,874 & 96.95\% \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\subsection{主实验对比与配对显著性检验}
+表~\ref{tab:main} 与图~\ref{fig:main} 汇总了双数据集全量排序主实验表现，图~\ref{fig:curves} 展示验证集 $\text{NDCG@20}$ 收敛轨迹，表~\ref{tab:boot} 给出 5,000 次配对用户 Bootstrap 显著性检验。
+
+\begin{table}[htbp]
+  \centering
+  \caption{Amazon Grocery 与 MovieLens-1M 全量排序主实验对比（加粗为列内最优，下划线为次优）}
+  \label{tab:main}
+  \small
+  \setlength{\tabcolsep}{4.5pt}
+  \resizebox{\textwidth}{!}{%
+  \begin{tabular}{llrrrrrr}
+    \toprule
+    数据集 & 模型 & 最佳轮/实跑 & Recall@10 & NDCG@10 & HR@20 & Recall@20 & NDCG@20 \\
+    \midrule
+    \multirow{8}{*}{Amazon Grocery}
+      & \textbf{SemHCCF ($K=256$)} & 100 / 100 & \textbf{0.04366} & \textbf{0.02313} & \underline{0.06519} & \underline{0.06519} & \textbf{0.02854} \\
+      & \textbf{SemHCCF（默认）}   &  97 / 100 & \underline{0.04264} & \underline{0.02248} & \textbf{0.06546} & \textbf{0.06546} & \underline{0.02819} \\
+      & LightGCN                  &  99 / 100 & 0.04121 & 0.01978 & 0.06444 & 0.06444 & 0.02560 \\
+      & HCCF（原版复现）           &  68 /  78 & 0.03787 & 0.01974 & 0.05810 & 0.05810 & 0.02484 \\
+      & DirectAU                  &  73 /  83 & 0.03760 & 0.01878 & 0.05987 & 0.05987 & 0.02437 \\
+      & BPRMF                     &  72 /  82 & 0.03419 & 0.01789 & 0.05558 & 0.05558 & 0.02328 \\
+      & NeuMF                     &  47 /  57 & 0.02970 & 0.01414 & 0.05170 & 0.05170 & 0.01968 \\
+      & BUIR                      &  10 /  20 & 0.01376 & 0.00664 & 0.02316 & 0.02316 & 0.00901 \\
+    \midrule
+    \multirow{8}{*}{MovieLens-1M}
+      & BPRMF                     &  50 /  60 & \textbf{0.06538} & \textbf{0.08762} & \underline{0.40265} & \underline{0.10713} & \textbf{0.09741} \\
+      & \textbf{SemHCCF（双超图+融合）} & 78 / 88 & \underline{0.06407} & \underline{0.08531} & \textbf{0.41150} & \textbf{0.10941} & \underline{0.09335} \\
+      & NeuMF                     &  64 /  74 & 0.06204 & 0.08466 & 0.37168 & 0.09088 & 0.08789 \\
+      & SemNorm（仅谱归一化）      &  17 /  27 & 0.05050 & 0.07376 & 0.39381 & 0.08896 & 0.08200 \\
+      & LightGCN                  &   7 /  17 & 0.05059 & 0.07218 & 0.37611 & 0.08411 & 0.07937 \\
+      & BUIR                      &   3 /  13 & 0.05489 & 0.07170 & 0.36726 & 0.08829 & 0.07752 \\
+      & HCCF（原版复现）           &  11 /  21 & 0.04905 & 0.05918 & 0.36726 & 0.09251 & 0.06928 \\
+      & DirectAU                  &   2 /  12 & 0.03133 & 0.03348 & 0.27434 & 0.05320 & 0.04109 \\
+    \bottomrule
+  \end{tabular}}
+\end{table}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig3_main_comparison.pdf}
+  \caption{双数据集全量排序主实验测试集 $\text{NDCG@20}$（柱状）与 $\text{Recall@20}$（折线）对比。}
+  \label{fig:main}
+\end{figure}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig4_val_curves.pdf}
+  \caption{双数据集验证集 $\text{NDCG@20}$ 收敛曲线（圆点标出早停选中的最佳轮次）。SemHCCF 收敛更平滑持续。}
+  \label{fig:curves}
+\end{figure}
+
+\begin{table}[htbp]
+  \centering
+  \caption{SemHCCF 与各对比模型的 5,000 次配对用户 Bootstrap 检验（Grocery 为默认 \texttt{SemHCCF}，ML-1M 为 \texttt{SemAddHyper}；$\checkmark$ 表示 95\% 置信区间严格 $>0$）}
+  \label{tab:boot}
+  \small
+  \setlength{\tabcolsep}{4.2pt}
+  \resizebox{\textwidth}{!}{%
+  \begin{tabular}{llrrrrc}
+    \toprule
+    数据集 & 对比基线 & $\Delta\text{Recall@20}$ & 95\% 区间 & $\Delta\text{NDCG@20}$ & 95\% 区间 & 显著性 \\
+    \midrule
+    \multirow{6}{*}{Amazon Grocery}
+      & HCCF     & $+0.00736$ & $[+0.00368, +0.01103]$ & $\mathbf{+0.00335}$ & $[+0.00171, +0.00499]$ & $\checkmark$ \\
+      & LightGCN & $+0.00102$ & $[-0.00313, +0.00518]$ & $\mathbf{+0.00259}$ & $[+0.00067, +0.00449]$ & $\checkmark$ \\
+      & DirectAU & $+0.00559$ & $[+0.00157, +0.00967]$ & $\mathbf{+0.00382}$ & $[+0.00196, +0.00576]$ & $\checkmark$ \\
+      & BPRMF    & $+0.00988$ & $[+0.00593, +0.01376]$ & $\mathbf{+0.00491}$ & $[+0.00304, +0.00683]$ & $\checkmark$ \\
+      & NeuMF    & $+0.01376$ & $[+0.00913, +0.01819]$ & $\mathbf{+0.00852}$ & $[+0.00645, +0.01056]$ & $\checkmark$ \\
+      & BUIR     & $+0.04230$ & $[+0.03787, +0.04666]$ & $\mathbf{+0.01919}$ & $[+0.01707, +0.02128]$ & $\checkmark$ \\
+    \midrule
+    \multirow{6}{*}{MovieLens-1M}
+      & HCCF     & $+0.01690$ & $[-0.01350, +0.04693]$ & $\mathbf{+0.02407}$ & $[+0.00283, +0.04498]$ & $\checkmark$ \\
+      & LightGCN & $\mathbf{+0.02531}$ & $[+0.00117, +0.05241]$ & $\mathbf{+0.01398}$ & $[+0.00077, +0.02677]$ & $\checkmark$ \\
+      & DirectAU & $\mathbf{+0.05622}$ & $[+0.02711, +0.08597]$ & $\mathbf{+0.05226}$ & $[+0.03292, +0.07199]$ & $\checkmark$ \\
+      & BUIR     & $+0.02113$ & $[-0.00087, +0.04490]$ & $+0.01583$ & $[-0.00114, +0.03136]$ & 边缘正向 \\
+      & NeuMF    & $+0.01854$ & $[-0.00388, +0.04250]$ & $+0.00546$ & $[-0.00754, +0.01851]$ & 正向 \\
+      & BPRMF    & $+0.00228$ & $[-0.01800, +0.02326]$ & $-0.00406$ & $[-0.01417, +0.00615]$ & 无显著差异 \\
+    \bottomrule
+  \end{tabular}}
+\end{table}
+
+主实验与显著性检验表明：（1）\textbf{Amazon Grocery 全面领先且统计显著}：默认 SemHCCF（$\text{NDCG@20}=0.02819$）较原版 HCCF 提升 \textbf{13.5\%}、较最强基线 LightGCN 提升 \textbf{10.1\%}（$K=256$ 达 $0.02854$，提升 \textbf{14.9\%}），对全部 6 个模型 95\% 置信区间均严格 $>0$；（2）\textbf{MovieLens-1M 扭转图模型劣势}：仅谱归一化（\texttt{SemNorm}）即反超 LightGCN；结合语义超图与残差融合（\texttt{SemAddHyper}）持续稳定训练至第 78 轮，取得全场最高 $\text{HR@20}$（$0.41150$）与 $\text{Recall@20}$（$0.10941$），$\text{NDCG@20}$（$0.09335$）较原版 HCCF 显著提升 \textbf{34.7\%}、较 LightGCN 提升 \textbf{17.6\%}，与 BPRMF 无统计显著差异；（3）图~\ref{fig:curves} 显示 SemHCCF 验证曲线平滑单调，消除了早期震荡早停现象。
+
+\subsection{消融实验分析}
+表~\ref{tab:ablation} 与图~\ref{fig:ablation} 汇报了双数据集的逐组件消融结果。
+
+\begin{table}[htbp]
+  \centering
+  \caption{HCCF 与 SemHCCF 逐组件消融实验结果（全量排序测试集）}
+  \label{tab:ablation}
+  \small
+  \setlength{\tabcolsep}{4pt}
+  \resizebox{\textwidth}{!}{%
+  \begin{tabular}{lccccrr}
+    \toprule
+    模型变体 & 谱归一化 & 图--超图 SSL & 语义重建 & 语义超图+融合 & Grocery NDCG@20 (R@20) & ML-1M NDCG@20 (R@20) \\
+    \midrule
+    HCCF (\texttt{noSSL})      & $\times$ & $\times$ & $\times$ & $\times$ & 0.01537 (0.03787) & — \\
+    HCCF (\texttt{noHyper})    & $\times$ & $\times$ & $\times$ & $\times$ & 0.02697 (0.06703) & — \\
+    HCCF（原版完整）            & $\times$ & $\checkmark$ & $\times$ & $\times$ & 0.02484 (0.05810) & 0.06928 (0.09251) \\
+    \midrule
+    \texttt{SemNorm}           & $\checkmark$ & $\checkmark$/$\times$ & $\times$ & $\times$ & 0.02535 (0.05872) & 0.08200 (0.08896) \\
+    \texttt{SemNoSSL}/\texttt{SemSSL001} & $\checkmark$ & $\times$/$10^{-3}$ & $\checkmark$ & $\times$ & 0.02478 (0.06328) & 0.07593 (0.08207) \\
+    \texttt{SemHCCF}（默认）    & $\checkmark$ & $\checkmark$/$\times$ & $\checkmark$ & $\times$ & \textbf{0.02819 (0.06546)} & 0.07743 (0.08327) \\
+    \texttt{SemAddHyper}       & $\checkmark$ & $\checkmark$/$\times$ & $\checkmark$ & $\checkmark$ & 0.02114 (0.04897) & \textbf{0.09335 (0.10941)} \\
+    \bottomrule
+  \end{tabular}}
+\end{table}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig5_ablation.pdf}
+  \caption{Amazon Grocery 与 MovieLens-1M 逐组件消融对比（虚线标出原版 HCCF 基准线）。}
+  \label{fig:ablation}
+\end{figure}
+
+消融结果印证三点机理：（1）\textbf{谱归一化普适有效}：\texttt{HCCF} $\to$ \texttt{SemNorm} 在两数据集分别提升 $+2.1\%$ 与 $+18.4\%$；（2）\textbf{语义注入方式与稀疏度互补}：Grocery 交互稀疏且 SKU 描述细粒度高，训练期无排斥重建蒸馏（\texttt{SemHCCF}）带来 $+11.2\%$ 跃升，硬融合反而模糊 SKU 区分；ML-1M 交互稠密且题材聚类性强，显式语义超图与残差融合（\texttt{SemAddHyper}）相对 \texttt{SemNorm} 再涨 $+13.8\%$；（3）\textbf{批内对比受物品池规模制约}：Grocery 保留 $\lambda_1=0.02$ 显著优于 \texttt{SemNoSSL}，而 ML-1M 物品总数仅 3,125（小于批大小 4096），置 $\lambda_1=0$ 可避免对比分母挤压 BPR 优化。
+
+\subsection{超参数敏感性分析}
+围绕语义重建权重 $\lambda_{\text{sem}}$、超边数 $K$ 与超图残差权重 $\alpha$ 开展单因素敏感性实验（表~\ref{tab:hyper}、图~\ref{fig:hyper}）。
+
+\begin{table}[htbp]
+  \centering
+  \caption{SemHCCF 关键超参数单因素敏感性结果（全量排序 $\text{NDCG@20}$ / $\text{Recall@20}$）}
+  \label{tab:hyper}
+  \small
+  \setlength{\tabcolsep}{4.2pt}
+  \resizebox{\textwidth}{!}{%
+  \begin{tabular}{llrr|llrr}
+    \toprule
+    参数 & 取值 & Grocery N@20 (R@20) & ML-1M N@20 (R@20) & 参数 & 取值 & Grocery N@20 (R@20) & ML-1M N@20 (R@20) \\
+    \midrule
+    \multirow{5}{*}{$\lambda_{\text{sem}}$}
+      & 0.00 & 0.02535 (0.05872) & \textbf{0.08200} (0.08896) & \multirow{3}{*}{$K$} & 64  & 0.02757 (0.06423) & 0.07686 (0.08230) \\
+      & 0.02 & 0.02703 (0.06416) & 0.07705 (0.08239) &                      & 128 & 0.02819 (0.06546) & 0.07743 (0.08327) \\
+      & 0.05 & 0.02796 (0.06532) & 0.07810 (0.08287) &                      & 256 & \textbf{0.02854} (0.06519) & \textbf{0.07791} (0.08293) \\
+      \cmidrule{5-8}
+      & 0.10 & \textbf{0.02819} (0.06546) & 0.07743 (0.08327) & \multirow{3}{*}{$\alpha$} & 0.05 & 0.02799 (0.06457) & 0.07739 (0.08327) \\
+      & 0.30 & 0.02816 (0.06348) & 0.07899 (0.08481) &                      & 0.15 & \textbf{0.02819} (0.06546) & \textbf{0.07743} (0.08327) \\
+      &      &                   &                   &                      & 0.30 & 0.02814 (0.06423) & 0.07728 (0.08341) \\
+    \bottomrule
+  \end{tabular}}
+\end{table}
+
+\begin{figure}[htbp]
+  \centering
+  \includegraphics[width=\textwidth]{figures/fig6_hyperparams.pdf}
+  \caption{关键超参数（语义重建权重 $\lambda_{\text{sem}}$、超边数量 $K$、超图残差权重 $\alpha$）敏感性曲线。}
+  \label{fig:hyper}
+\end{figure}
+
+由图~\ref{fig:hyper} 可见：Grocery 在 $\lambda_{\text{sem}}\in[0.05,0.30]$ 形成宽阔稳定平台；两数据集 $\text{NDCG@20}$ 均随 $K:64\to 128\to 256$ 单调提升，表明谱归一化允许安全扩展高阶超边容量；残差权重 $\alpha\in[0.05,0.30]$ 极差小于 $0.0002$ 且均于 $0.15$ 达优，超参鲁棒性强。
+
+% ====================================================================
+\FloatBarrier
+\section{结论、局限性与展望}
+% ====================================================================
+
+\subsection{核心结论}
+本文围绕超图对比协同过滤完成了“复现 $\to$ 定量诊断 $\to$ 建模改进 $\to$ 独立核验”闭环：
+\begin{enumerate}
+  \item 在 ReChorus 下搭建统一全量排序评测管线，完成原版 HCCF 与五种同类别基线的对比复现与配对 Bootstrap 检验，定位出原版超图卷积谱范数爆炸（$6.4\times \sim 9.0\times$）及预训练语义先验各向异性（高达 $0.9371$）两项瓶颈。
+  \item 提出 \textbf{SemHCCF}，通过余弦 Softmax 路由与对称超边度归一化理论约束超图算子谱范数 $\le 1$，结合均值中心化与无排斥余弦重建实现零推理开销语义蒸馏。
+  \item 38 组独立回放核验实验表明：SemHCCF 在 Amazon Grocery 上 $\text{NDCG@20}=0.02819$（$K=256$ 达 $0.02854$），显著超越原版 HCCF（$+13.5\%$）与全部五种基线；在 MovieLens-1M 上双超图变体取得全场最高 $\text{Recall@20}=0.10941$，$\text{NDCG@20}$ 较原版 HCCF 提升 $+34.7\%$、较 LightGCN 显著提升 $+17.6\%$。
+\end{enumerate}
+
+\subsection{局限性与未来展望}
+当前工作仍有两点可拓展方向：（1）全部 38 组实验均在 32 维嵌入与单种子（\texttt{seed=0}）预算下完成，后续可补充多种子均值/方差检验；（2）目前语义先验依赖冻结编码器静态文本表示，未来可引入大语言模型离线兴趣画像或节点度感知自适应门控，以统一默认结构自适应兼顾稀疏与稠密推荐场景。
+
+% ====================================================================
+\FloatBarrier
+\section{小组分工}
+% ====================================================================
+
+本项目由小组成员分工协作完成，职责如表~\ref{tab:contrib} 所示。
+
+\begin{table}[htbp]
+  \centering
+  \caption{小组成员与任务分工}
+  \label{tab:contrib}
+  \small
+  \begin{tabular}{ll>{\raggedright\arraybackslash}p{11.0cm}}
+    \toprule
+    姓名 & 学号 & 主要负责内容 \\
+    \midrule
+    曾俊杰 & 24334005 & 负责复现部分的相关实验：搭建 ReChorus 统一全量排序管线（\texttt{HCCFRunner}、\texttt{course.py}、\texttt{verify\_results.py}），完成原版 HCCF、五种基线（BPRMF、LightGCN、BUIR、NeuMF、DirectAU）与原版消融复现、Bootstrap 检验及单元测试。 \\
+    \addlinespace[4pt]
+    李汉烽 & 24334067 & 负责创新组件的相关工作：完成原版 HCCF 谱爆炸与语义各向异性诊断，设计并实现 \texttt{SemHCCF}（谱归一化超图路由、均值中心化、无排斥余弦重建对齐），补齐文本恢复与离线编码管线，完成 SemHCCF 消融、超参实验及可视化分析。 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\FloatBarrier
+% ====================================================================
+\begin{thebibliography}{9}
+\small
+\bibitem{hccf} Xia L, Huang C, Xu Y, et al. Hypergraph Contrastive Collaborative Filtering. In \textit{Proceedings of the 45th International ACM SIGIR Conference on Research and Development in Information Retrieval (SIGIR)}, 2022: 70--79.
+\bibitem{rechorus} Li J, Wang C, Ma W, et al. ReChorus 2.0: A Modular and Task-Flexible Recommendation Library. In \textit{Proceedings of the 18th ACM Conference on Recommender Systems (RecSys)}, 2024.
+\bibitem{lightgcn} He X, Deng K, Wang X, et al. LightGCN: Simplifying and Powering Graph Convolution Network for Recommendation. In \textit{SIGIR}, 2020: 639--648.
+\bibitem{directau} Wang C, Yu Y, Ma W, et al. Towards Representation Alignment and Uniformity in Collaborative Filtering. In \textit{KDD}, 2022: 1816--1825.
+\bibitem{rlmrec} Ren X, Wei W, Xia L, et al. Representation Learning with Large Language Models for Recommendation. In \textit{Proceedings of the ACM Web Conference (WWW)}, 2024: 3464--3475.
+\bibitem{graphgpt} Tang J, Yang Y, Wei W, et al. GraphGPT: Graph Instruction Tuning for Large Language Models. In \textit{SIGIR}, 2024: 491--500.
+\end{thebibliography}
+
+\end{document}

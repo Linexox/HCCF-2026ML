@@ -22,3 +22,10 @@ data/MovieLens_1M/raw/
 data/MovieLens_1M/ML_1MTOPK/
 data/**/item_sem_emb.npy
 data/**/item_text.tsv
+
+report/*.aux
+report/*.log
+report/*.out
+report/*.toc
+report/*.fls
+report/*.fdb_latexmk
