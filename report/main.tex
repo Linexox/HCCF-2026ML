@@ -143,64 +143,301 @@
   \centering
   \resizebox{\textwidth}{!}{%
   \begin{tikzpicture}[
-    font=\sffamily\small,
-    box/.style={draw=NavyDark, rounded corners=3pt, minimum height=0.88cm, align=center, fill=white, line width=0.85pt, inner sep=5pt},
-    tealbox/.style={box, draw=TealMain, fill=WashBg, line width=1pt},
-    orangebox/.style={box, draw=OrangeAcc, fill=WarmBg, line width=1pt},
-    bluebox/.style={box, draw=BlueAcc, fill=BlueBg, line width=1pt},
-    loss/.style={draw=PinkAcc, rounded corners=8pt, fill=white, text=PinkAcc, font=\sffamily\footnotesize\bfseries, inner sep=4.5pt, line width=0.9pt},
-    arr/.style={-{Stealth[length=2.3mm]}, line width=0.9pt, draw=NavyDark},
-    darr/.style={-{Stealth[length=2.3mm]}, line width=0.9pt, draw=BlueAcc, dashed}
+    font=\sffamily\footnotesize,
+    panel/.style={rounded corners=4pt, line width=0.8pt},
+    op/.style={circle, draw=NavyDark, fill=white, inner sep=0pt, minimum size=0.54cm, line width=0.9pt, font=\sffamily\small\bfseries},
+    loss/.style={draw=PinkAcc, rounded corners=8pt, fill=white, text=PinkAcc, font=\sffamily\scriptsize\bfseries, inner sep=3.5pt, line width=0.9pt},
+    arr/.style={-{Stealth[length=2.1mm,width=1.6mm]}, line width=0.85pt, draw=NavyDark},
+    darr/.style={-{Stealth[length=2.1mm,width=1.6mm]}, line width=0.85pt, draw=BlueAcc, dashed},
+    larr/.style={-{Stealth[length=2.0mm,width=1.5mm]}, line width=0.8pt, draw=PinkAcc, densely dotted},
+    embcell/.style={draw=white, line width=0.35pt}
   ]
-    % Deterministic coordinates (cm) to guarantee zero crossings
-    \node[box, minimum width=2.2cm] (ego) at (0, 0.75) {初始嵌入 $E^{(0)}$\\二部图 $\tilde{A}$};
 
-    \node[orangebox, minimum width=4.3cm] (gcn) at (4.65, 1.55) {局部二部图卷积\\$\bar{E}^{(l)} = \operatorname{DropEdge}(\tilde{A},\rho) E^{(l-1)}$};
-    \node[tealbox, minimum width=4.3cm] (hg) at (4.65, -0.05) {谱归一化结构超图路由\\$H_{\mathrm{norm}} = \operatorname{softmax}(\hat{E}\hat{W}/\tau_h) D_e^{-1/2}$\\$\Gamma^{(l)} = \alpha H_{\mathrm{norm}} H_{\mathrm{norm}}^\top E^{(l-1)}$};
-    \node[bluebox, dashed, minimum width=4.3cm] (semhg) at (4.65, -2.15) {可选：语义超图 + 残差融合\\（\texttt{SemAddHyper}，适配 ML-1M）};
+    % =================================================================
+    % 0. TRAINING-ONLY BACKGROUND ENCLOSURE (Semantic Distillation)
+    % =================================================================
+    \draw[draw=BlueAcc, dashed, rounded corners=6pt, fill=BlueBg!42, line width=0.9pt]
+      (-0.50, -3.65) rectangle (17.25, -1.18);
+    \node[font=\sffamily\scriptsize\bfseries, text=BlueAcc, anchor=north west] at (-0.35, -3.70)
+      {训练期语义对齐蒸馏支路（推理期完全移除，零语言模型开销）};
 
-    \node[loss] (lssl) at (10.05, 2.75) {$\mathcal{L}_{\mathrm{SSL}}$（图--超图 InfoNCE）};
-    \node[tealbox, minimum width=2.8cm] (pool) at (10.05, 0.85) {逐层残差聚合与\\层均值读出\\$E^* = \frac{1}{L+1}\sum_{l=0}^L E^{(l)}$};
+    % =================================================================
+    % 1. COLUMN 1: INPUTS (Bipartite Graph, ID Embedding Matrix, Text)
+    % =================================================================
+    % 1a. Bipartite Graph Icon (x: -0.35..2.20, y: 1.50..3.60)
+    \draw[panel, draw=OrangeAcc!70, fill=WarmBg!45] (-0.35, 1.50) rectangle (2.20, 3.60);
+    \node[font=\sffamily\scriptsize\bfseries, text=NavyDark] at (0.92, 3.36) {二部交互图 $\mathcal{G}(\tilde{A})$};
+    \foreach \y/\idx in {2.92/1, 2.38/2, 1.84/3}{
+      \node[circle, fill=OrangeAcc!85, draw=NavyDark, line width=0.5pt, minimum size=0.26cm, inner sep=0pt] (u\idx) at (0.28, \y) {};
+    }
+    \foreach \y/\idx in {2.92/1, 2.38/2, 1.84/3}{
+      \node[rectangle, rounded corners=1.2pt, fill=BlueAcc!85, draw=NavyDark, line width=0.5pt, minimum size=0.25cm, inner sep=0pt] (i\idx) at (1.58, \y) {};
+    }
+    \draw[NavyDark!75, line width=0.65pt] (u1)--(i1) (u1)--(i2) (u2)--(i2) (u3)--(i2) (u3)--(i3);
+    \draw[NavyDark!45, dashed, line width=0.65pt] (u2)--(i1);
+    \node[font=\sffamily\tiny, text=NavyDark!70] at (0.92, 1.63) {用户 $\mathcal{U}$ \quad\textemdash\quad 物品 $\mathcal{I}$};
 
-    \node[loss] (lbpr) at (14.70, 2.75) {$\mathcal{L}_{\mathrm{BPR}} + \lambda_2\|\Theta\|_2^2$};
-    \node[box, draw=TealMain, minimum width=2.9cm] (score) at (14.70, 1.45) {全量排序打分\\$\hat{y}_{u,i}=(e_u^*)^\top e_i^*$\\{\scriptsize\color{TealMain}推理零 LLM 开销}};
+    % 1b. Learnable ID Embedding Matrix Icon (x: -0.35..2.20, y: -0.82..1.12)
+    \draw[panel, draw=NavyDark!60, fill=white] (-0.35, -0.82) rectangle (2.20, 1.12);
+    \node[font=\sffamily\scriptsize\bfseries, text=NavyDark] at (0.92, 0.88) {可学习嵌入 $E^{(0)}$};
+    \foreach \col/\opac in {0/75, 1/40, 2/90, 3/55, 4/30, 5/80}{
+      \fill[OrangeAcc!\opac, embcell] (0.24+\col*0.24, 0.30) rectangle ++(0.22, 0.22);
+    }
+    \foreach \col/\opac in {0/35, 1/85, 2/45, 3/70, 4/90, 5/50}{
+      \fill[OrangeAcc!\opac, embcell] (0.24+\col*0.24, 0.06) rectangle ++(0.22, 0.22);
+    }
+    \foreach \col/\opac in {0/80, 1/45, 2/65, 3/90, 4/35, 5/60}{
+      \fill[TealMain!\opac, embcell] (0.24+\col*0.24, -0.24) rectangle ++(0.22, 0.22);
+    }
+    \foreach \col/\opac in {0/40, 1/75, 2/30, 3/55, 4/85, 5/70}{
+      \fill[TealMain!\opac, embcell] (0.24+\col*0.24, -0.48) rectangle ++(0.22, 0.22);
+    }
+    \node[font=\sffamily\tiny, text=OrangeAcc!90!black] at (-0.02, 0.29) {$E_u$};
+    \node[font=\sffamily\tiny, text=TealMain!90!black] at (-0.02, -0.25) {$E_i$};
+    \node[font=\sffamily\tiny, text=NavyDark!70] at (0.92, -0.66) {$\mathbb{R}^{(M+N)\times d}$};
 
-    % Semantic alignment branch (bottom-right)
-    \node[bluebox, minimum width=3.1cm] (recon) at (14.70, -0.25) {轻量重建头 $\psi(\cdot)$\\MLP: $d \to 2d \to d_{\mathrm{sem}}$};
-    \node[loss] (lsem) at (10.05, -1.10) {$\mathcal{L}_{\mathrm{sem}}$（无排斥余弦重建）};
-    \node[bluebox, minimum width=3.1cm] (semfeat) at (14.70, -2.15) {冻结文本编码（离线）\\{\scriptsize\texttt{all-mpnet-base-v2}}\\均值中心化 + 训练集池化 $\tilde{s}_v$};
+    % 1c. Item Metadata + Frozen Text Encoder (bottom-left inside blue box)
+    \draw[fill=white, draw=NavyDark!75, rounded corners=1.5pt, line width=0.7pt] (-0.22, -2.75) rectangle (0.78, -1.75);
+    \foreach \yy/\ww in {-1.95/0.72, -2.13/0.60, -2.31/0.75, -2.49/0.48}{
+      \draw[NavyDark!55, line width=0.8pt] (-0.08, \yy) -- ++(\ww, 0);
+    }
+    \node[font=\sffamily\tiny, text=NavyDark] at (0.28, -2.98) {物品元数据};
+    \node[font=\sffamily\tiny, text=NavyDark!65] at (0.28, -3.20) {标题/品牌/题材};
 
-    % Collaborative arrows
-    \draw[arr] (ego.east) -- (1.75, 0.75) |- (gcn.west);
-    \draw[arr] (ego.east) -- (1.75, 0.75) |- (hg.west);
-    \draw[arr] (gcn.east) -- (7.55, 1.55) |- ($(pool.west)+(0,0.28)$);
-    \draw[arr] (hg.east) -- (7.55, -0.05) |- ($(pool.west)+(0,-0.25)$);
-    \draw[darr] (semhg.east) -- (7.95, -2.15) -- (7.95, 0.35) -- ($(pool.west)+(0,-0.50)$);
+    % Frozen Encoder Trapezoid
+    \draw[fill=BlueAcc!18, draw=BlueAcc, line width=0.9pt]
+      (1.24, -1.65) -- (3.00, -1.88) -- (3.00, -2.62) -- (1.24, -2.85) -- cycle;
+    \node[font=\sffamily\scriptsize\bfseries, text=NavyDark, align=center] at (2.10, -2.25) {\texttt{MPNet}\\编码器};
+    % Vector Padlock icon (universally denotes Frozen weights)
+    \draw[fill=white, draw=BlueAcc, line width=0.75pt, rounded corners=0.8pt] (2.60, -1.76) rectangle (2.88, -1.55);
+    \draw[BlueAcc, line width=0.75pt] (2.66, -1.55) arc[start angle=180, end angle=0, radius=0.08];
+    \node[font=\sffamily\tiny\bfseries, text=BlueAcc] at (2.12, -3.04) {离线冻结（768维）};
+    \draw[arr] (0.78, -2.25) -- (1.24, -2.25);
 
-    % SSL loss arrows (cleanly routed around gcn/hg)
-    \draw[arr] (gcn.north) |- (lssl.west);
-    \draw[arr] ($(hg.east)+(0,0.38)$) -- (7.25, 0.33) -- (7.25, 2.45) -| ($(lssl.south)+(-0.9,0)$);
+    % =================================================================
+    % 2. COLUMN 2: DUAL-VIEW COLLABORATIVE PROPAGATION (L Layers)
+    % =================================================================
+    % Layer repetition container
+    \draw[draw=NavyDark!35, dashed, rounded corners=6pt, line width=0.75pt]
+      (2.75, -0.96) rectangle (10.12, 3.68);
+    \node[font=\sffamily\scriptsize\bfseries, fill=white, text=NavyDark!80, inner sep=2.5pt] at (5.75, 3.68)
+      {第 $l=1,\dots,L$ 层双视图协同传播};
 
-    % Scoring & reconstruction arrows
-    \draw[arr] (pool.east) -- (12.20, 0.85) |- (score.west);
-    \draw[arr] (score.north) -- (lbpr.south);
-    \draw[arr] (pool.east) -- (12.20, 0.85) |- (recon.west);
+    % 2a. Local Bipartite GCN Branch (top)
+    \draw[panel, draw=OrangeAcc, fill=WarmBg!65] (2.98, 1.72) rectangle (8.36, 3.36);
+    \node[font=\sffamily\scriptsize\bfseries, text=OrangeAcc!85!black, anchor=west] at (3.12, 3.12)
+      {局部二部图卷积分支（DropEdge $\rho$）};
+    % Mini neighborhood aggregation icon (shifted cleanly left)
+    \node[circle, fill=OrangeAcc!85, draw=NavyDark, line width=0.5pt, minimum size=0.28cm, inner sep=0pt] (gc0) at (4.10, 2.38) {};
+    \foreach \ang/\r in {145/0.60, 180/0.60, 215/0.60}{
+      \node[rectangle, rounded corners=1pt, fill=BlueAcc!75, draw=NavyDark, line width=0.45pt, minimum size=0.20cm, inner sep=0pt] (gn\ang) at ($(gc0)+(\ang:\r)$) {};
+      \draw[-{Stealth[length=1.4mm]}, OrangeAcc!85!black, line width=0.65pt] (gn\ang) -- (gc0);
+    }
+    % Clean compact equation well separated from icon and output bar
+    \node[font=\sffamily\scriptsize, text=NavyDark] at (6.02, 2.55) {$\bar{E}^{(l)} = \tilde{A}_{\rho}\, E^{(l-1)}$};
+    \node[font=\sffamily\tiny, text=NavyDark!70] at (6.02, 2.12) {细粒度局部协同邻域聚合};
+    \draw[arr, line width=0.7pt] (4.30, 2.38) -- (4.80, 2.38);
+    \draw[arr, line width=0.7pt] (7.22, 2.38) -- (7.76, 2.38);
+    % Output feature bar for local GCN
+    \foreach \k/\opac in {0/85, 1/50, 2/75, 3/35, 4/90}{
+      \fill[OrangeAcc!\opac, embcell] (7.86, 1.94+\k*0.21) rectangle ++(0.24, 0.19);
+    }
+    \node[font=\sffamily\tiny\bfseries, text=OrangeAcc!90!black] at (7.98, 1.81) {$\bar{E}^{(l)}$};
 
-    % Semantic reconstruction loss arrows (clean corridor between recon & semfeat)
-    \draw[arr] (recon.south) |- ($(lsem.east)+(0,0.10)$);
-    \draw[arr] (semfeat.north) |- ($(lsem.east)+(0,-0.10)$);
+    % 2b. Spectrally-Normalized Hypergraph Branch (middle — Core Innovation)
+    \draw[panel, draw=TealMain, fill=WashBg!80, line width=1.05pt] (2.98, -0.82) rectangle (8.36, 1.48);
+    \node[font=\sffamily\scriptsize\bfseries, text=TealMain!95!black, anchor=west] at (3.12, 1.24)
+      {谱归一化结构超图路由};
+    % Spectral norm badge (cleanly separated from title)
+    \node[fill=TealMain, text=white, rounded corners=2.5pt, font=\sffamily\tiny\bfseries, inner sep=2.2pt] at (7.52, 1.24)
+      {谱上界 $\|M\|_2 \le 1$};
 
-    % Optional semantic hypergraph feed (straight horizontal corridor below lsem)
-    \draw[darr] (semfeat.west) -- (semhg.east);
+    % Step 1: Softmax probability matrix P (shaded heatmap grid)
+    \foreach \r/\c/\opac in {0/0/85,0/1/20,0/2/30, 1/0/25,1/1/80,1/2/35, 2/0/15,2/1/35,2/2/90, 3/0/70,3/1/25,3/2/20}{
+      \fill[TealMain!\opac, embcell] (3.18+\c*0.21, -0.02+\r*0.21) rectangle ++(0.19, 0.19);
+    }
+    \draw[TealMain!70, line width=0.5pt] (3.17, -0.03) rectangle (3.82, 0.83);
+    \node[font=\sffamily\tiny\bfseries, text=NavyDark] at (3.50, -0.22) {$P$};
+    \node[font=\sffamily\tiny, text=TealMain!90!black] at (3.99, 0.40) {$\times$};
 
-    % Dashed frame for training-only semantic distillation
-    \begin{scope}[on background layer]
-      \node[draw=BlueAcc, dashed, rounded corners=5pt, fill=BlueBg!45, inner sep=8pt,
-            fit=(recon)(semfeat)(lsem),
-            label={[font=\sffamily\scriptsize\bfseries,text=BlueAcc]below:训练期语义对齐蒸馏模块（推理期完全移除）}] {};
+    % Diagonal matrix icon D_e^{-1/2}
+    \draw[fill=white, draw=TealMain, line width=0.6pt] (4.16, 0.14) rectangle (4.68, 0.66);
+    \foreach \d in {0,1,2}{
+      \fill[TealMain] (4.25+\d*0.15, 0.57-\d*0.15) circle (0.042);
+    }
+    \node[font=\sffamily\tiny\bfseries, text=NavyDark] at (4.42, -0.22) {$D_e^{-1/2}$};
+    \node[font=\sffamily\tiny, text=TealMain!90!black] at (3.96, -0.58) {软路由 $H_{\mathrm{norm}}$};
+    \draw[arr, line width=0.7pt] (4.70, 0.40) -- (5.08, 0.40);
+
+    % Step 2: Translucent Overlapping Hyperedge Ellipses (universal hypergraph motif)
+    \draw[fill=TealMain!22, draw=TealMain!80, line width=0.7pt, rotate around={18:(5.90,0.58)}]
+      (5.90, 0.58) ellipse (0.72cm and 0.32cm);
+    \draw[fill=BlueAcc!20, draw=BlueAcc!80, line width=0.7pt, rotate around={-20:(6.16,0.22)}]
+      (6.16, 0.22) ellipse (0.72cm and 0.30cm);
+    \draw[fill=OrangeAcc!18, draw=OrangeAcc!75, line width=0.7pt, rotate around={5:(5.70,0.16)}]
+      (5.70, 0.16) ellipse (0.56cm and 0.26cm);
+    \foreach \x/\y in {5.48/0.52, 5.90/0.64, 6.32/0.58, 5.62/0.16, 6.06/0.24, 6.50/0.14}{
+      \fill[NavyDark] (\x, \y) circle (0.052);
+    }
+    \node[font=\sffamily\tiny, text=NavyDark] at (6.02, -0.34) {$H_{\mathrm{norm}}H_{\mathrm{norm}}^\top E^{(l-1)}$};
+    \node[font=\sffamily\tiny, text=TealMain!90!black] at (6.02, -0.60) {节点 $\to$ 超边 $\to$ 节点};
+    \draw[arr, line width=0.7pt] (6.88, 0.40) -- (7.76, 0.40)
+      node[midway, above, font=\sffamily\tiny\bfseries, text=TealMain] {$\times\alpha$};
+
+    % Output feature bar for Hypergraph
+    \foreach \k/\opac in {0/45, 1/85, 2/60, 3/90, 4/40}{
+      \fill[TealMain!\opac, embcell] (7.86, -0.10+\k*0.21) rectangle ++(0.24, 0.19);
+    }
+    \node[font=\sffamily\tiny\bfseries, text=TealMain!90!black] at (7.98, -0.28) {$\Gamma^{(l)}$};
+
+    % =================================================================
+    % 3. COLUMN 2 BOTTOM: ISOTROPIC CENTERING SPHERE + OPTIONAL SEM HG
+    % =================================================================
+    % 3a. Anisotropic Cone -> Isotropic Sphere Diagram
+    \draw[panel, draw=BlueAcc!75, fill=white] (3.45, -3.32) rectangle (6.95, -1.34);
+    \node[font=\sffamily\scriptsize\bfseries, text=NavyDark] at (5.20, -1.55) {均值中心化与训练集池化};
+    \draw[draw=NavyDark!50, line width=0.6pt, fill=PinkAcc!8] (4.30, -2.38) circle (0.48);
+    \foreach \ang in {22, 36, 48, 62}{
+      \draw[-{Stealth[length=1.2mm]}, PinkAcc, line width=0.7pt] (4.30, -2.38) -- ++(\ang:0.42);
+    }
+    \node[font=\sffamily\tiny, text=PinkAcc] at (4.30, -3.05) {原始塌缩 ($0.94$)};
+    \draw[arr, line width=0.75pt] (4.86, -2.38) -- (5.46, -2.38)
+      node[midway, above, font=\sffamily\tiny] {$-\bar{s}$};
+    \draw[draw=NavyDark!50, line width=0.6pt, fill=BlueBg] (6.08, -2.38) circle (0.48);
+    \foreach \ang in {20, 115, 210, 305}{
+      \draw[-{Stealth[length=1.2mm]}, BlueAcc, line width=0.7pt] (6.08, -2.38) -- ++(\ang:0.42);
+    }
+    \node[font=\sffamily\tiny, text=BlueAcc] at (6.08, -3.05) {中心化先验 $\tilde{s}_v$};
+    \draw[arr] (3.00, -2.25) -- (3.45, -2.25);
+
+    % 3b. Optional Semantic Hypergraph Icon (dashed blue)
+    \draw[panel, draw=BlueAcc, dashed, fill=white, line width=0.85pt] (7.40, -3.32) rectangle (9.98, -1.34);
+    \node[font=\sffamily\scriptsize\bfseries, text=BlueAcc] at (8.69, -1.54) {可选：语义超图};
+    \node[font=\sffamily\tiny, text=NavyDark!70] at (8.69, -1.78) {(\texttt{SemAddHyper}, ML-1M)};
+    \draw[fill=BlueAcc!18, draw=BlueAcc!80, line width=0.65pt, rotate around={14:(8.44,-2.38)}]
+      (8.44, -2.38) ellipse (0.54cm and 0.24cm);
+    \draw[fill=TealMain!18, draw=TealMain!80, line width=0.65pt, rotate around={-16:(8.90,-2.52)}]
+      (8.90, -2.52) ellipse (0.54cm and 0.24cm);
+    \foreach \x/\y in {8.15/-2.36, 8.54/-2.34, 8.84/-2.52, 9.20/-2.50}{
+      \fill[BlueAcc!90!black] (\x, \y) circle (0.048);
+    }
+    \node[font=\sffamily\tiny, text=BlueAcc] at (8.69, -3.05) {投影 $\phi(\tilde{s})\to H_{\mathrm{sem}}$};
+    \draw[darr] (6.95, -2.38) -- (7.40, -2.38);
+
+    % =================================================================
+    % 4. COLUMN 3: RESIDUAL SUM, LAYER POOLING, MLP RECONSTRUCTION HEAD
+    % =================================================================
+    % Residual Addition Operator Circle
+    \node[op, fill=WashBg] (plus) at (9.48, 1.40) {$+$};
+    \node[font=\sffamily\tiny, text=NavyDark!75] at (9.48, 1.88) {残差相加};
+
+    % Multi-Layer Mean Pooling (widened for crisp non-overlapping labels)
+    \draw[panel, draw=TealMain!85, fill=WashBg!45] (10.48, 0.42) rectangle (13.06, 2.38);
+    \node[font=\sffamily\scriptsize\bfseries, text=NavyDark] at (11.77, 2.14) {跨层均值读出};
+    \foreach \x/\lbl/\col in {10.68/E^{(0)}/NavyDark, 11.16/E^{(1)}/TealMain, 11.64/E^{(2)}/BlueAcc}{
+      \foreach \k/\opac in {0/40, 1/80, 2/55, 3/90}{
+        \fill[\col!\opac, embcell] (\x, 0.90+\k*0.21) rectangle ++(0.22, 0.19);
+      }
+      \node[font=\sffamily\tiny, text=NavyDark] at (\x+0.11, 0.66) {$\lbl$};
+    }
+    \node[op, minimum size=0.48cm, font=\sffamily\tiny\bfseries] (meanop) at (12.56, 1.34) {$\bar{\Sigma}$};
+    \draw[arr, line width=0.7pt] (11.90, 1.34) -- (meanop.west);
+    \node[font=\sffamily\tiny, text=TealMain!90!black] at (12.56, 0.66) {$\frac{1}{L+1}\sum$};
+
+    % Stop-gradient badge & Cross-view SSL Loss (top)
+    \node[rectangle, draw=PinkAcc, fill=white, inner sep=1.8pt, font=\sffamily\tiny\bfseries, text=PinkAcc, line width=0.75pt] (sg) at (8.92, 3.25) {// sg};
+    \node[loss] (lssl) at (11.75, 3.85) {$\mathcal{L}_{\mathrm{SSL}}$（图--超图 InfoNCE）};
+
+    % Expanding MLP Reconstruction Head Trapezoid (generous height, zero text clip)
+    \draw[fill=white, draw=BlueAcc, line width=0.95pt]
+      (10.72, -1.78) -- (12.82, -1.48) -- (12.82, -2.86) -- (10.72, -2.56) -- cycle;
+    \node[font=\sffamily\scriptsize\bfseries, text=NavyDark, align=center] at (11.88, -2.17) {重建头 $\psi(\cdot)$\\{\tiny $d\!\to\!2d\!\to\!d_{\mathrm{sem}}$}};
+
+    % =================================================================
+    % 5. COLUMN 4: INFERENCE DOT PRODUCT & SEMANTIC ALIGNMENT LOSS
+    % =================================================================
+    % 5a. Inference Scoring Panel (top-right)
+    \draw[panel, draw=TealMain, fill=white, line width=1.0pt] (13.62, 0.34) rectangle (17.18, 2.56);
+    \node[font=\sffamily\scriptsize\bfseries, text=TealMain] at (15.40, 2.34) {全量排序推理（纯向量点积）};
+    % User & Item final vectors with non-overlapping labels cleanly to their left
+    \foreach \k/\opac in {0/85, 1/45, 2/70, 3/90}{
+      \fill[OrangeAcc!\opac, embcell] (14.08, 1.46+\k*0.14) rectangle ++(0.18, 0.12);
+      \fill[TealMain!\opac, embcell] (14.08, 0.66+\k*0.14) rectangle ++(0.18, 0.12);
+    }
+    \node[font=\sffamily\tiny\bfseries, text=OrangeAcc!90!black] at (13.86, 1.74) {$e_u^*$};
+    \node[font=\sffamily\tiny\bfseries, text=TealMain!90!black] at (13.86, 0.94) {$e_i^*$};
+    % Inner product circle
+    \node[op, fill=WashBg, minimum size=0.58cm, font=\sffamily\scriptsize\bfseries] (dot) at (15.05, 1.36) {$\langle\cdot,\cdot\rangle$};
+    \draw[arr, line width=0.7pt] (14.28, 1.74) -- (dot.north west);
+    \draw[arr, line width=0.7pt] (14.28, 0.94) -- (dot.south west);
+    % Ranked Top-K List Icon
+    \draw[fill=WashBg!55, draw=NavyDark!60, rounded corners=2pt, line width=0.65pt] (15.80, 0.72) rectangle (16.96, 2.02);
+    \fill[TealMain!90] (15.93, 1.72) rectangle ++(0.88, 0.16);
+    \fill[TealMain!65] (15.93, 1.46) rectangle ++(0.68, 0.16);
+    \fill[TealMain!45] (15.93, 1.20) rectangle ++(0.50, 0.16);
+    \fill[TealMain!28] (15.93, 0.94) rectangle ++(0.36, 0.16);
+    \node[font=\sffamily\tiny\bfseries, text=NavyDark] at (16.38, 0.53) {Top-$K$ 排序};
+    \draw[arr, line width=0.75pt] (dot.east) -- (15.80, 1.36);
+
+    % BPR Loss pill above scoring
+    \node[loss] (lbpr) at (15.40, 3.36) {$\mathcal{L}_{\mathrm{BPR}} + \lambda_2\|\Theta\|_2^2$};
+
+    % 5b. Cosine Angle Operator & Semantic Reconstruction Loss (bottom-right)
+    \node[op, draw=PinkAcc, fill=white, minimum size=0.80cm, font=\sffamily\tiny\bfseries, text=PinkAcc] (cosop) at (14.08, -2.17) {$1\!-\!\cos$};
+    \node[loss, align=center] (lsem) at (15.95, -2.17) {$\mathcal{L}_{\mathrm{sem}}$\\无排斥余弦重建};
+    \draw[larr] (cosop.east) -- (lsem.west);
+
+    % =================================================================
+    % 6. CONNECTING ARROWS (Forward Flow, Optional Branch, Loss Signals)
+    % =================================================================
+    % Inputs -> Dual-View Propagation
+    \draw[arr] (2.20, 2.55) -- (2.98, 2.55);
+    \draw[arr] (2.20, 0.25) -- (2.54, 0.25) |- (2.98, 2.15);
+    \draw[arr] (2.20, 0.25) -- (2.98, 0.25);
+
+    % Dual-View -> Residual Sum
+    \draw[arr] (8.36, 2.38) -- (8.82, 2.38) |- (plus.north west);
+    \draw[arr] (8.36, 0.40) -- (8.82, 0.40) |- (plus.south west);
+    % Optional semantic hypergraph -> Residual Sum
+    \draw[darr] (9.48, -1.34) -- (plus.south);
+
+    % Residual Sum -> Layer Mean Pooling -> Inference Scoring
+    \draw[arr] (plus.east) -- (10.48, 1.40);
+    \draw[arr] (13.06, 1.40) -- (13.62, 1.40);
+
+    % Final E* -> Reconstruction Head (training-only tap)
+    \draw[arr] (13.32, 1.40) -- (13.32, -0.58) -- (10.35, -0.58) |- (10.72, -2.17);
+    \node[font=\sffamily\tiny, text=NavyDark!75, fill=white, inner sep=1.5pt] at (11.82, -0.58) {$e_v^*$};
+
+    % Reconstruction Head & Centered Semantic Prior -> Cosine Loss
+    \draw[arr] (12.82, -2.17) -- (cosop.west);
+    \draw[arr] (6.08, -3.14) -- (6.08, -3.48) -- (14.08, -3.48) -- (cosop.south);
+    \node[font=\sffamily\tiny, text=BlueAcc, fill=BlueBg!42, inner sep=1.5pt] at (11.82, -3.48) {目标语义先验 $\tilde{s}_v$（仅有效非零节点 $\mathcal{B}^+$）};
+
+    % Supervision / Loss arrows (routed cleanly clear of all text)
+    \draw[larr] (8.36, 2.90) -| (sg.south);
+    \draw[larr] (sg.north) |- (lssl.west);
+    \draw[larr] (8.36, 0.85) -- (9.08, 0.85) -- (9.08, 2.95) -- (9.95, 2.95) |- ($(lssl.west)+(0,-0.14)$);
+    \draw[larr] (15.40, 2.56) -- (lbpr.south);
+
+    % =================================================================
+    % 7. COMPACT SYMBOL LEGEND BAR (Bottom)
+    % =================================================================
+    \begin{scope}[yshift=-4.30cm, font=\sffamily\tiny, text=NavyDark!85]
+      \draw[arr] (-0.25, 0) -- (0.40, 0); \node[anchor=west] at (0.45, 0) {前向表示流};
+      \draw[darr] (2.25, 0) -- (2.90, 0); \node[anchor=west] at (2.95, 0) {可选语义超图分支};
+      \draw[larr] (5.45, 0) -- (6.10, 0); \node[anchor=west] at (6.15, 0) {训练损失监督};
+      \node[op, minimum size=0.30cm, font=\sffamily\tiny\bfseries] at (8.35, 0) {$+$}; \node[anchor=west] at (8.56, 0) {残差相加};
+      \node[op, minimum size=0.30cm, font=\sffamily\tiny\bfseries] at (10.15, 0) {$\bar{\Sigma}$}; \node[anchor=west] at (10.36, 0) {层均值读出};
+      \node[op, minimum size=0.32cm, font=\sffamily\tiny\bfseries] at (12.15, 0) {$\langle\cdot\rangle$}; \node[anchor=west] at (12.38, 0) {向量内积};
+      \node[rectangle, draw=PinkAcc, fill=white, inner sep=1.2pt, font=\sffamily\tiny\bfseries, text=PinkAcc] at (14.15, 0) {// sg}; \node[anchor=west] at (14.52, 0) {停止梯度};
+      \draw[fill=white, draw=BlueAcc, line width=0.6pt, rounded corners=0.6pt] (15.95, -0.09) rectangle (16.15, 0.05);
+      \draw[BlueAcc, line width=0.6pt] (15.99, 0.05) arc[start angle=180, end angle=0, radius=0.06];
+      \node[anchor=west] at (16.22, 0) {冻结参数};
     \end{scope}
+
   \end{tikzpicture}}
-  \caption{SemHCCF 总体模型架构。结构侧通过谱归一化超图路由与层均值聚合保证数值稳定；语义侧在训练期以无排斥余弦重建注入文本先验，推理期完全移除文本模块并仅执行协同嵌入点积打分。}
+  \caption{SemHCCF 总体模型架构与计算流图。上半区展示局部二部图卷积、谱归一化结构超图路由（软路由矩阵 $P$、度归一化 $D_e^{-1/2}$ 与节点--超边聚合/分发）及跨层均值读出；下半区展示训练期离线冻结编码器、各向同性均值中心化与轻量重建头 $\psi(\cdot)$，推理期仅保留上半区纯向量点积打分。}
   \label{fig:arch}
 \end{figure}
 
