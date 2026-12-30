@@ -53,7 +53,7 @@ footer{border-top:1px solid var(--line);padding-top:15px;margin-top:25px}
 const all=__RUNS__;
 const $=id=>document.getElementById(id);
 const keys=['SemHCCF','SemAddHyper','HCCF','LightGCN','BPRMF','BUIR','NeuMF','DirectAU','noSSL','noHyper','hyper64','ssl01','SemNorm','SemNoSSL','SemSSL001','SemReg002','SemReg005','SemReg03','SemH64','SemH256','SemW005','SemW03'];
-const labels=['SemHCCF','SemHCCF (双超图+融合)','HCCF','LightGCN','BPRMF','BUIR','NeuMF','DirectAU','去掉对比损失','仅保留图分支','64 条超边','对比权重 0.1','SemNorm (仅谱归一化)','SemNoSSL (无图对比)','SemSSL001 (ssl=0.001)','sem_reg=0.02','sem_reg=0.05','sem_reg=0.3','hyper_num=64','hyper_num=256','hyper_weight=0.05','hyper_weight=0.3'];
+const labels=['SemHCCF','SemHCCF (双超图+融合)','HCCF','LightGCN','BPRMF','BUIR','NeuMF','DirectAU','去掉对比损失','仅保留图分支','64 条超边','对比权重 0.1','SemNorm (无语义分支)','SemNoSSL (无图对比)','SemSSL001 (ssl=0.001)','sem_reg=0.02','sem_reg=0.05','sem_reg=0.3','hyper_num=64','hyper_num=256','hyper_weight=0.05','hyper_weight=0.3'];
 const colors=['teal','pink','orange','blue','purple','gray','ink','pink','orange','blue','purple','gray','blue','orange','orange','purple','gray','pink','blue','teal','purple','gray'];
 const label=t=>labels[keys.indexOf(t)]||t, color=t=>'var(--'+(colors[keys.indexOf(t)]||'gray')+')';
 const badge=t=>'<span class="dot" style="--c:'+color(t)+'"></span>'+label(t);

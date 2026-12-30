@@ -14,10 +14,10 @@ ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "report" / "figures"
 OUT.mkdir(parents=True, exist_ok=True)
 
-# Clean academic style with Noto Sans CJK SC for Chinese labels
+# Clean academic style with WenQuanYi Zen Hei for Chinese labels
 plt.rcParams.update({
     "font.family": "sans-serif",
-    "font.sans-serif": ["Noto Sans CJK SC", "DejaVu Sans"],
+    "font.sans-serif": ["WenQuanYi Zen Hei", "DejaVu Sans"],
     "axes.unicode_minus": False,
     "pdf.fonttype": 42,
     "ps.fonttype": 42,
@@ -63,131 +63,90 @@ def load_curves():
 
 
 def fig1_diagnostics():
-    """Fig 1: Spectral norm explosion (left) + semantic prior anisotropy (right)."""
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.2, 3.8), dpi=300)
-
-    # Left: L1 & L2 Hyper/GCN norm ratios
-    groups = ["Grocery L1", "Grocery L2", "ML-1M L1", "ML-1M L2"]
-    hccf_ratios = [0.7515 / 0.1457, 2.9290 / 0.4586, 0.4201 / 0.0496, 2.1288 / 0.2373]
-    sem_ratios = [0.327, 0.143, 0.327, 0.143]
-
-    x = np.arange(len(groups))
-    w = 0.36
-    b1 = ax1.bar(x - w / 2, hccf_ratios, w, label="原版 HCCF（未归一化超图）", color=C_ORANGE, alpha=0.9)
-    b2 = ax1.bar(x + w / 2, sem_ratios, w, label="SemHCCF（谱归一化超图）", color=C_TEAL, alpha=0.95)
-    ax1.axhline(1.0, color=C_DARK, linestyle=":", linewidth=1.2, label="均衡基准线 (1.0×)")
-    ax1.set_xticks(x)
-    ax1.set_xticklabels(groups)
-    ax1.set_ylabel("超图 / GCN 嵌入 $L_2$ 范数比")
-    ax1.set_title("(a) 超图卷积谱范数爆炸诊断")
-    ax1.set_ylim(0, 10.6)
-    for bar, v in zip(b1, hccf_ratios):
-        ax1.text(bar.get_x() + bar.get_width() / 2, v + 0.18, f"{v:.1f}×", ha="center", va="bottom", fontsize=8.5, fontweight="bold", color=C_ORANGE)
-    for bar, v in zip(b2, sem_ratios):
-        ax1.text(bar.get_x() + bar.get_width() / 2, v + 0.18, f"{v:.2f}×", ha="center", va="bottom", fontsize=8, color=C_TEAL)
-    ax1.legend(frameon=False, loc="upper left")
-
-    # Right: User semantic prior pairwise cosine similarity before/after centering
-    ds_labels = ["Amazon Grocery", "MovieLens-1M"]
-    raw_cos = [0.5946, 0.9371]
-    cen_cos = [0.0128, 0.2509]
-    x2 = np.arange(len(ds_labels))
-    w2 = 0.34
-    b3 = ax2.bar(x2 - w2 / 2, raw_cos, w2, label="原始池化用户语义先验", color=C_PINK, alpha=0.88)
-    b4 = ax2.bar(x2 + w2 / 2, cen_cos, w2, label="均值中心化后用户先验", color=C_BLUE, alpha=0.92)
-    ax2.set_xticks(x2)
-    ax2.set_xticklabels(ds_labels)
-    ax2.set_ylabel("用户语义先验两两余弦相似度均值")
-    ax2.set_title("(b) 预训练语义嵌入各向异性诊断")
-    ax2.set_ylim(0, 1.12)
-    for bar, v in zip(b3, raw_cos):
-        ax2.text(bar.get_x() + bar.get_width() / 2, v + 0.025, f"{v:.4f}", ha="center", va="bottom", fontsize=8.5, fontweight="bold", color=C_PINK)
-    for bar, v in zip(b4, cen_cos):
-        ax2.text(bar.get_x() + bar.get_width() / 2, v + 0.025, f"{v:.4f}", ha="center", va="bottom", fontsize=8.5, fontweight="bold", color=C_BLUE)
-    ax2.legend(frameon=False, loc="upper left")
-
+    stats = json.loads((ROOT / "docs/results/fig1.json").read_text(encoding="utf-8"))
+    summary = load_summary()
+    fig, (a,b) = plt.subplots(1, 2, figsize=(11, 4.25), gridspec_kw={'width_ratios':[1.24,1]})
+    ds = ["grocery","ml1m"]
+    y = np.arange(4)[::-1]
+    a.set_xscale("log")
+    a.set_xlim(0.00033, 95)
+    a.set_ylim(-.55, 3.55)
+    a.set_xticks([.001,.01,.1,1,10],labels=["0.001","0.01","0.1","1","10"])
+    a.set_yticks(y, labels=["Grocery   第 1 层","Grocery   第 2 层","ML-1M   第 1 层","ML-1M   第 2 层"])
+    a.axvline(1,color=C_GRAY,lw=1,ls="--")
+    a.set_title("(a)  超图与局部图的输出范数比", pad=10)
+    for tag,col,off,mark in [("HCCF",C_ORANGE,6,"o"),("SemHCCF",C_TEAL,-6,"D")]:
+        vals=[]
+        for key in ds:
+            rec=stats[key][tag]
+            assert rec["epoch"]==summary[key,tag]["best_epoch"]
+            assert abs(rec["test_ndcg20"]-summary[key,tag]["test_NDCG@20"]) < 1e-6
+            for layer in rec["layers"]:
+                vals.append(layer["hyper"]/layer["gcn"])
+        if tag=="HCCF":
+            hi=vals
+        else:
+            a.hlines(y,vals,hi,color="#BCCACE",linewidth=1.7,zorder=1)
+        a.scatter(vals,y,s=44,marker=mark,label=tag,color=col,zorder=2)
+        for k,v in zip(y,vals):
+            a.annotate(f"{v:.2f}" if tag=="HCCF" else f"{v:.5f}", (v,k), xytext=(off,0),
+                       textcoords="offset points",ha="left" if off>0 else "right",va="center",fontsize=10,color=col)
+    a.legend(loc="upper center",bbox_to_anchor=(.5,-.13),ncol=2,frameon=False,fontsize=10)
+    b.set_title("(b)  用户间的平均余弦相似度",pad=10)
+    x=np.arange(2)
+    for dx,field,name,col in [(-.17,"raw","中心化前",C_BLUE),(.17,"centered","中心化后",C_TEAL)]:
+        bars=b.bar(x+dx,[stats[key]["semantic"][field] for key in ds],.32,color=col,label=name)
+        b.bar_label(bars,fmt="%.4f",padding=3,color=col,fontsize=10)
+    b.set_ylim(0,1.12)
+    b.set_xticks(x,labels=["Grocery","ML-1M"])
+    b.legend(loc="upper center",bbox_to_anchor=(.5,-.13),ncol=2,frameon=False,fontsize=10)
+    for ax in a,b:
+        ax.tick_params(labelsize=10)
+        ax.set_axisbelow(True)
     fig.tight_layout(w_pad=2.2)
-    fig.savefig(OUT / "fig1_diagnostics.pdf", bbox_inches="tight")
+    fig.savefig(OUT/"fig1_diagnostics.pdf",bbox_inches="tight")
     plt.close(fig)
 
 
 def fig3_main_comparison(summary):
-    """Fig 3: Main full-ranking NDCG@20 (bars) & Recall@20 (line) with clean vertical separation."""
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.2, 4.2), dpi=300)
-
-    # Panel A: Amazon Grocery
-    g_tags = ["BUIR", "NeuMF", "BPRMF", "DirectAU", "HCCF", "LightGCN", "SemHCCF", "SemH256"]
-    g_names = ["BUIR", "NeuMF", "BPRMF", "DirectAU", "HCCF", "LightGCN", "SemHCCF", "SemHCCF\n($K_h$=256)"]
-    g_ndcg = [summary[("grocery", t)]["test_NDCG@20"] for t in g_tags]
-    g_rec = [summary[("grocery", t)]["test_RECALL@20"] for t in g_tags]
-    x = np.arange(len(g_tags))
-    colors_n = [C_GRAY] * 4 + [C_ORANGE, C_BLUE, C_TEAL, C_DARK]
-    b1 = ax1.bar(x, g_ndcg, width=0.56, color=colors_n, edgecolor="white", linewidth=0.6, label="NDCG@20（柱状，左轴）")
-    ax1_r = ax1.twinx()
-    ax1_r.spines["top"].set_visible(False)
-    ax1_r.grid(False)
-    l1 = ax1_r.plot(x, g_rec, color=C_PINK, marker="o", linewidth=1.9, markersize=5.2, label="Recall@20（折线，右轴）")
-    ax1.set_xticks(x)
-    ax1.set_xticklabels(g_names, rotation=24, ha="right", fontsize=8.2)
-    ax1.set_ylabel("测试集 NDCG@20")
-    ax1_r.set_ylabel("测试集 Recall@20", color=C_PINK)
-    ax1_r.tick_params(axis="y", colors=C_PINK)
-    # Mathematically separate bars (<=0.67 height) from Recall@20 curve (0.31..0.89 height)
-    ax1.set_ylim(0, 0.043)
-    ax1_r.set_ylim(0, 0.076)
-    ax1.set_title("(a) Amazon Grocery（全量排序）")
-    for bar, v, t in zip(b1, g_ndcg, g_tags):
-        weight = "bold" if t in ("SemHCCF", "SemH256", "HCCF") else "normal"
-        ax1.text(bar.get_x() + bar.get_width() / 2, v + 0.0006, f"{v:.4f}",
-                 ha="center", va="bottom", fontsize=7.4, fontweight=weight)
-    ax1.annotate("+13.5% vs HCCF", xy=(6, g_ndcg[6] + 0.0018), xytext=(1.2, 0.0385),
-                 arrowprops=dict(arrowstyle="->", color=C_TEAL, lw=1.2, connectionstyle="arc3,rad=-0.12"),
-                 fontsize=8.4, fontweight="bold", color=C_TEAL)
-    h1, lb1 = ax1.get_legend_handles_labels()
-    h2, lb2 = ax1_r.get_legend_handles_labels()
-
-    # Panel B: MovieLens-1M
-    m_tags = ["DirectAU", "HCCF", "BUIR", "LightGCN", "SemNorm", "NeuMF", "SemAddHyper", "BPRMF"]
-    m_names = ["DirectAU", "HCCF", "BUIR", "LightGCN", "SemHCCF\nw/o Sem", "NeuMF", "SemHCCF\n-Dual", "BPRMF"]
-    m_ndcg = [summary[("ml1m", t)]["test_NDCG@20"] for t in m_tags]
-    m_rec = [summary[("ml1m", t)]["test_RECALL@20"] for t in m_tags]
-    x2 = np.arange(len(m_tags))
-    colors_m = [C_GRAY, C_ORANGE, C_GRAY, C_BLUE, C_LIGHT, C_GRAY, C_TEAL, C_DARK]
-    b2 = ax2.bar(x2, m_ndcg, width=0.56, color=colors_m, edgecolor="white", linewidth=0.6)
-    ax2_r = ax2.twinx()
-    ax2_r.spines["top"].set_visible(False)
-    ax2_r.grid(False)
-    ax2_r.plot(x2, m_rec, color=C_PINK, marker="o", linewidth=1.9, markersize=5.2)
-    ax2.set_xticks(x2)
-    ax2.set_xticklabels(m_names, rotation=24, ha="right", fontsize=8.2)
-    ax2.set_ylabel("测试集 NDCG@20")
-    ax2_r.set_ylabel("测试集 Recall@20", color=C_PINK)
-    ax2_r.tick_params(axis="y", colors=C_PINK)
-    ax2.set_ylim(0, 0.148)
-    ax2_r.set_ylim(0, 0.126)
-    ax2.set_title("(b) MovieLens-1M（全量排序）")
-    for bar, v, t in zip(b2, m_ndcg, m_tags):
-        weight = "bold" if t in ("SemAddHyper", "HCCF", "BPRMF") else "normal"
-        ax2.text(bar.get_x() + bar.get_width() / 2, v + 0.0020, f"{v:.4f}",
-                 ha="center", va="bottom", fontsize=7.4, fontweight=weight)
-    ax2.annotate("+34.7% vs HCCF\nRecall@20 第 1", xy=(6, m_ndcg[6] + 0.005), xytext=(0.4, 0.126),
-                 arrowprops=dict(arrowstyle="->", color=C_TEAL, lw=1.2, connectionstyle="arc3,rad=-0.10"),
-                 fontsize=8.2, fontweight="bold", color=C_TEAL)
-
-    fig.legend(h1 + h2, lb1 + lb2, loc="upper center", bbox_to_anchor=(0.5, 1.03),
-               ncol=2, frameon=False, fontsize=8.8)
-    fig.tight_layout(rect=(0, 0, 1, 0.94), w_pad=2.5)
-    fig.savefig(OUT / "fig3_main_comparison.pdf", bbox_inches="tight")
+    """Break down HR by the rank of the first hit."""
+    fig,axes=plt.subplots(1,2,figsize=(11,3.40))
+    tags=["HCCF","LightGCN","BPRMF","SemHCCF","SemAddHyper"]
+    for a,d,n,title in zip(axes,["grocery","ml1m"],[14681,226],["(a)  Grocery","(b)  ML-1M"]):
+        y=np.arange(len(tags))[::-1]
+        def count(k):
+            x=np.array([summary[d,t][f"test_HR@{k}"]*n for t in tags])
+            assert np.allclose(x, np.round(x))
+            return x.round().astype(int)
+        first,total=count(10),count(20)
+        extra=total-first
+        a.set_axisbelow(True)
+        a.grid(False)
+        a.barh(y,first,.62,color=C_TEAL)
+        a.barh(y,extra,.62,left=first,color="#B8DEDA")
+        for i,h,t in zip(y,first,total):
+            a.text(h/2,i,str(h),va="center",ha="center",color="white",fontsize=10.5)
+            a.text((h+t)/2,i,str(t-h),va="center",ha="center",color=C_DARK,fontsize=10.5)
+            a.text(t+max(total)*.018,i,str(t),va="center",ha="left",color=C_DARK,weight="bold",fontsize=10.5)
+        a.set_yticks(y,labels=["HCCF","LightGCN","BPRMF","SemHCCF","Dual"],fontsize=10)
+        a.set_xticks([])
+        a.set_xlim(0,max(total)*1.15)
+        a.spines["bottom"].set_visible(False)
+        a.spines["left"].set_visible(False)
+        a.tick_params(length=0)
+        a.set_title(f"{title}  ·  {n:,} 人")
+    fig.tight_layout(w_pad=1.5)
+    fig.savefig(OUT/"fig3_main_comparison.pdf",bbox_inches="tight")
     plt.close(fig)
 
 
 def fig4_val_curves(curves):
     """Fig 4: Validation NDCG@20 training trajectories from verified epochs.csv."""
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.6, 3.8), dpi=300)
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11, 4.08), dpi=300)
 
     g_specs = [
         ("SemHCCF", "SemHCCF", C_TEAL, 2.3, "-"),
-        ("SemNorm", "SemHCCF w/o Sem", C_LIGHT, 1.8, "--"),
+        ("SemNorm", "无语义分支", C_LIGHT, 1.8, "--"),
         ("HCCF", "HCCF（原版）", C_ORANGE, 2.0, "-"),
         ("LightGCN", "LightGCN", C_BLUE, 1.6, "-."),
         ("DirectAU", "DirectAU", C_PURPLE, 1.4, ":"),
@@ -199,29 +158,30 @@ def fig4_val_curves(curves):
         ax1.plot(ep, r["curve"], label=lbl, color=col, linewidth=lw, linestyle=ls)
         be = int(r["best_epoch"])
         ax1.scatter([be], [r["curve"][be - 1]], color=col, edgecolor="white", s=38, zorder=5)
-    ax1.set_xlabel("训练轮次 (Epoch)")
+    ax1.set_xlabel("训练轮次")
     ax1.set_ylabel("验证集 NDCG@20")
     ax1.set_title("(a) Amazon Grocery 验证集收敛曲线")
-    ax1.legend(frameon=False, loc="lower right", ncol=2, fontsize=8)
+    ax1.legend(frameon=False, loc="lower right", ncol=2, fontsize=9.6)
 
     m_specs = [
-        ("SemAddHyper", "SemHCCF-Dual", C_TEAL, 2.3, "-"),
-        ("SemNorm", "SemHCCF w/o Sem", C_LIGHT, 1.8, "--"),
+        ("SemAddHyper", "Dual", C_TEAL, 2.3, "-"),
+        ("SemNorm", "无语义分支", C_LIGHT, 1.8, "--"),
         ("HCCF", "HCCF（原版）", C_ORANGE, 2.0, "-"),
         ("BPRMF", "BPRMF", C_DARK, 1.7, "-."),
         ("NeuMF", "NeuMF", C_PURPLE, 1.5, ":"),
         ("LightGCN", "LightGCN", C_BLUE, 1.6, "-."),
     ]
+    m_specs.insert(1,("SemHCCF", "SemHCCF", C_PINK, 1.5, "-"))
     for tag, lbl, col, lw, ls in m_specs:
         r = curves["ml1m"][tag]
         ep = np.arange(1, len(r["curve"]) + 1)
         ax2.plot(ep, r["curve"], label=lbl, color=col, linewidth=lw, linestyle=ls)
         be = int(r["best_epoch"])
         ax2.scatter([be], [r["curve"][be - 1]], color=col, edgecolor="white", s=38, zorder=5)
-    ax2.set_xlabel("训练轮次 (Epoch)")
+    ax2.set_xlabel("训练轮次")
     ax2.set_ylabel("验证集 NDCG@20")
     ax2.set_title("(b) MovieLens-1M 验证集收敛曲线")
-    ax2.legend(frameon=False, loc="lower right", ncol=2, fontsize=8)
+    ax2.legend(frameon=False, loc="lower right", ncol=2, fontsize=9.6)
 
     fig.tight_layout(w_pad=2.2)
     fig.savefig(OUT / "fig4_val_curves.pdf", bbox_inches="tight")
@@ -229,48 +189,24 @@ def fig4_val_curves(curves):
 
 
 def fig5_ablation(summary):
-    """Fig 5: Ablation study on both datasets (NDCG@20 and Recall@20)."""
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(10.6, 3.8), dpi=300)
-
-    g_tags = ["noSSL", "HCCF", "SemNoSSL", "SemNorm", "SemAddHyper", "SemHCCF"]
-    g_lbls = ["HCCF\nw/o SSL", "HCCF\n（原版）", "SemHCCF\nw/o SSL", "SemHCCF\nw/o Sem", "SemHCCF\n-Dual", "SemHCCF\n（默认）"]
-    g_ndcg = [summary[("grocery", t)]["test_NDCG@20"] for t in g_tags]
-    cols_g = [C_GRAY, C_ORANGE, C_PURPLE, C_BLUE, C_PINK, C_TEAL]
-    x1 = np.arange(len(g_tags))
-    bars1 = ax1.bar(x1, g_ndcg, width=0.56, color=cols_g, alpha=0.92)
-    ax1.axhline(summary[("grocery", "HCCF")]["test_NDCG@20"], color=C_ORANGE, linestyle="--", lw=1.0, alpha=0.7)
-    ax1.set_xticks(x1)
-    ax1.set_xticklabels(g_lbls, fontsize=8.2)
-    ax1.set_ylabel("测试集 NDCG@20")
-    ax1.set_ylim(0, 0.0325)
-    ax1.set_title("(a) Amazon Grocery 组件消融")
-    for b, v in zip(bars1, g_ndcg):
-        ax1.text(b.get_x() + b.get_width() / 2, v + 0.0005, f"{v:.5f}", ha="center", va="bottom", fontsize=8, fontweight="bold")
-
-    m_tags = ["HCCF", "SemSSL001", "SemHCCF", "SemNorm", "SemAddHyper"]
-    m_lbls = ["HCCF\n（原版）", "SemHCCF\n($\\lambda_1=10^{-3}$)", "SemHCCF\n（仅重建）", "SemHCCF\nw/o Sem", "SemHCCF\n-Dual"]
-    m_ndcg = [summary[("ml1m", t)]["test_NDCG@20"] for t in m_tags]
-    cols_m = [C_ORANGE, C_PURPLE, C_LIGHT, C_BLUE, C_TEAL]
-    x2 = np.arange(len(m_tags))
-    bars2 = ax2.bar(x2, m_ndcg, width=0.52, color=cols_m, alpha=0.92)
-    ax2.axhline(summary[("ml1m", "HCCF")]["test_NDCG@20"], color=C_ORANGE, linestyle="--", lw=1.0, alpha=0.7)
-    ax2.set_xticks(x2)
-    ax2.set_xticklabels(m_lbls, fontsize=8.2)
-    ax2.set_ylabel("测试集 NDCG@20")
-    ax2.set_ylim(0, 0.108)
-    ax2.set_title("(b) MovieLens-1M 组件消融")
-    for b, v in zip(bars2, m_ndcg):
-        ax2.text(b.get_x() + b.get_width() / 2, v + 0.0016, f"{v:.5f}", ha="center", va="bottom", fontsize=8, fontweight="bold")
-
-    fig.tight_layout(w_pad=2.2)
-    fig.savefig(OUT / "fig5_ablation.pdf", bbox_inches="tight")
+    fig,axes=plt.subplots(1,2,figsize=(11,2.55))
+    for ax,d,title in zip(axes,["grocery","ml1m"],["(a)  Grocery","(b)  ML-1M"]):
+        tags=["SemNorm","SemHCCF","SemAddHyper"]
+        vals=[summary[d,t]["test_NDCG@20"] for t in tags]
+        ax.set_axisbelow(True)
+        bars=ax.bar([0,1,2],vals,color=[C_GRAY,C_TEAL,C_BLUE],width=.5)
+        ax.bar_label(bars,fmt="%.5f",padding=2,fontsize=10)
+        ax.set_ylim(0,max(vals)*1.28)
+        ax.set_xticks([0,1,2],labels=["无语义分支","SemHCCF","Dual"],fontsize=10)
+        ax.set_ylabel("NDCG@20")
+        ax.set_title(title)
+    fig.tight_layout(w_pad=1.8)
+    fig.savefig(OUT/"fig5_ablation.pdf",bbox_inches="tight")
     plt.close(fig)
 
 
 def fig6_hyperparams(summary):
-    """Fig 6: 1x3 hyperparameter sensitivity curves across both datasets."""
-    fig, axes = plt.subplots(1, 3, figsize=(11.4, 3.6), dpi=300)
-
+    fig,axes=plt.subplots(1,3,figsize=(11.2,2.7),sharey=True)
     sweeps = [
         ("语义重建权重 $\\lambda_{\\mathrm{sem}}$",
          ["0.00", "0.02", "0.05", "0.10", "0.30"],
@@ -283,63 +219,19 @@ def fig6_hyperparams(summary):
          ["SemW005", "SemHCCF", "SemW03"]),
     ]
 
-    all_lines = None
-    for idx, (title, xticks, tags) in enumerate(sweeps):
-        ax = axes[idx]
-        x = np.arange(len(tags))
-        yg = [summary[("grocery", t)]["test_NDCG@20"] for t in tags]
-        ym = [summary[("ml1m", t)]["test_NDCG@20"] for t in tags]
-
-        l1 = ax.plot(x, yg, color=C_TEAL, marker="o", lw=2.0, markersize=6, label="Amazon Grocery NDCG@20")
-        ax.set_xticks(x)
-        ax.set_xticklabels(xticks)
-        ax.set_xlim(-0.48, len(tags) - 0.52)
-        ax.set_title(title, fontsize=10.5, pad=8)
-        ax.set_ylabel("Grocery NDCG@20", color=C_TEAL)
-        ax.tick_params(axis="y", colors=C_TEAL)
-
-        ax_r = ax.twinx()
-        ax_r.spines["top"].set_visible(False)
-        ax_r.grid(False)
-        l2 = ax_r.plot(x, ym, color=C_ORANGE, marker="s", lw=1.8, linestyle="--", markersize=5.5, label="MovieLens-1M NDCG@20")
-        ax_r.set_ylabel("ML-1M NDCG@20", color=C_ORANGE)
-        ax_r.tick_params(axis="y", colors=C_ORANGE)
-
-        g_span = max(max(yg) - min(yg), 0.0005)
-        m_span = max(max(ym) - min(ym), 0.0008)
-        if idx == 0:
-            # Opposite trends: Grocery rises, ML-1M falls; keep clean margins
-            ax.set_ylim(min(yg) - 0.45 * g_span, max(yg) + 0.45 * g_span)
-            ax_r.set_ylim(min(ym) - 0.45 * m_span, max(ym) + 0.45 * m_span)
-            g_off, m_off = (0, 7), (0, -13)
-            # At x=0 Grocery is low and ML-1M is high; put ML-1M above, Grocery below
-            for i, (xi, yi) in enumerate(zip(x, yg)):
-                dy = -13 if i == 0 else 7
-                ax.annotate(f"{yi:.4f}", (xi, yi), textcoords="offset points", xytext=(0, dy), ha="center", fontsize=7.4, color=C_TEAL)
-            for i, (xi, yi) in enumerate(zip(x, ym)):
-                if i in (0, 2):
-                    xy_off = (0, 7)
-                elif i == 4:
-                    xy_off = (-4, -13)
-                else:
-                    xy_off = (0, -13)
-                ax_r.annotate(f"{yi:.4f}", (xi, yi), textcoords="offset points", xytext=xy_off, ha="center", fontsize=7.4, color=C_ORANGE)
-        else:
-            # Parallel trends: vertically separate Grocery (upper band) & ML-1M (lower band)
-            ax.set_ylim(min(yg) - 1.35 * g_span, max(yg) + 0.55 * g_span)
-            ax_r.set_ylim(min(ym) - 0.55 * m_span, max(ym) + 1.35 * m_span)
-            for xi, yi in zip(x, yg):
-                ax.annotate(f"{yi:.4f}", (xi, yi), textcoords="offset points", xytext=(0, 7), ha="center", fontsize=7.4, color=C_TEAL)
-            for xi, yi in zip(x, ym):
-                ax_r.annotate(f"{yi:.4f}", (xi, yi), textcoords="offset points", xytext=(0, -13), ha="center", fontsize=7.4, color=C_ORANGE)
-
-        if idx == 0:
-            all_lines = l1 + l2
-
-    fig.legend(all_lines, [l.get_label() for l in all_lines],
-               loc="upper center", bbox_to_anchor=(0.5, 1.03), ncol=2, frameon=False, fontsize=9)
-    fig.tight_layout(rect=(0, 0, 1, 0.94), w_pad=1.8)
-    fig.savefig(OUT / "fig6_hyperparams.pdf", bbox_inches="tight")
+    for ax,(title,xticks,tags) in zip(axes,sweeps):
+        x=np.arange(len(tags))
+        ax.axhline(0,color=C_GRAY,linewidth=.9,ls="--")
+        for ds,marker,col,name in [("grocery","o",C_TEAL,"Grocery"),("ml1m","s",C_ORANGE,"ML-1M")]:
+            diff=[1000*(summary[ds,t]["test_NDCG@20"]-summary[ds,"SemHCCF"]["test_NDCG@20"]) for t in tags]
+            ax.plot(x,diff,lw=1.7,marker=marker,markersize=5,color=col,label=name)
+        ax.set_title(title)
+        ax.set_xticks(x,labels=xticks,fontsize=10)
+        ax.set_ylim(-3.4,5.3)
+    axes[0].set_ylabel(r"$\Delta$ NDCG@20  ($\times 10^{-3}$)")
+    axes[2].legend(loc="upper right",frameon=False,ncol=2,fontsize=9)
+    fig.tight_layout(w_pad=1.5)
+    fig.savefig(OUT/"fig6_hyperparams.pdf",bbox_inches="tight")
     plt.close(fig)
 
 

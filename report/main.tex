@@ -1,6 +1,6 @@
-\documentclass[11pt,a4paper]{ctexart}
+\documentclass[11pt,a4paper,fontset=none]{ctexart}
 
-\usepackage[margin=2.2cm]{geometry}
+\usepackage[left=2.25cm,right=2.25cm,top=2.3cm,bottom=2.2cm,headheight=15pt,headsep=14pt,footskip=27pt]{geometry}
 \usepackage{amsmath,amssymb,amsfonts}
 \usepackage{booktabs,multirow,array}
 \usepackage{graphicx}
@@ -14,7 +14,8 @@
 
 % ---- Fonts (Noto CJK installed on system) ----
 \setCJKmainfont{Noto Serif CJK SC}[BoldFont=Noto Serif CJK SC Bold,ItalicFont=AR PL UKai CN]
-\setCJKsansfont{Noto Sans CJK SC}
+\setCJKsansfont{Noto Sans CJK SC}[BoldFont=Noto Sans CJK SC Bold]
+\setCJKmonofont{Noto Sans CJK SC}
 \setmainfont{DejaVu Serif}
 \setsansfont{DejaVu Sans}
 
@@ -28,695 +29,417 @@
 \definecolor{WarmBg}{HTML}{FDF2E9}
 \definecolor{BlueBg}{HTML}{EEF3FA}
 
-\hypersetup{
-  colorlinks=true,
-  linkcolor=NavyDark,
-  urlcolor=TealMain,
-  citecolor=BlueAcc,
-  pdftitle={基于 ReChorus 的超图对比协同过滤复现与语义对齐谱归一化改进（SemHCCF）}
-}
-
-\captionsetup{font=small,labelfont=bf,skip=6pt}
-\setlist{nosep,leftmargin=1.8em}
+\usepackage{fancyhdr,float,tabularx}
+\hypersetup{colorlinks=true,linkcolor=TealMain,urlcolor=TealMain,citecolor=BlueAcc,
+pdftitle={HCCF 的复现与改进：超图传播和文本特征对推荐排序的影响},
+pdfauthor={李汉烽、曾俊杰}}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\sffamily\small\color{NavyDark}机器学习课程期末作业\quad 第 32 组}
+\fancyhead[R]{\sffamily\small\color{TealMain}HCCF 与 SemHCCF}
+\fancyfoot[C]{\sffamily\small\color{NavyDark}\thepage}
+\renewcommand{\headrulewidth}{0.35pt}
+\ctexset{section={format=\sffamily\Large\bfseries\color{NavyDark}\raggedright,beforeskip=12pt,afterskip=7pt},
+subsection={format=\sffamily\large\bfseries\color{TealMain}\raggedright,beforeskip=10pt,afterskip=4pt}}
+\captionsetup{font=small,labelfont={bf,color=TealMain},skip=5pt}
+\captionsetup[table]{position=top}
 \setlength{\parskip}{3pt}
-\linespread{1.22}
-
-\title{\vspace{-1.0cm}\textbf{\Large 基于 ReChorus 的超图对比协同过滤复现与\\[4pt]语义对齐谱归一化改进（SemHCCF）}}
-\author{
-  曾俊杰（24334005）\quad 李汉烽（24334067）\\[4pt]
-  \small 机器学习课程期末大作业\quad 基于 ReChorus 2.0 推荐框架
-}
-\date{2026 年 12 月}
-
+\setlength{\intextsep}{10pt}
+\setlength{\abovecaptionskip}{6pt}
+\renewcommand{\arraystretch}{1.12}
+\linespread{1.17}
+\raggedbottom
+\setlength{\emergencystretch}{1.8em}
+\newcommand{\topic}[1]{\textbf{\color{NavyDark}#1}\quad}
 \begin{document}
-\maketitle
-\vspace{-0.6cm}
+\thispagestyle{plain}
+\noindent{\sffamily\small\color{TealMain}\textbf{机器学习课程期末作业}\quad 第 32 组\hfill 2026 年 12 月}\par\vspace{4pt}
+{\color{TealMain}\hrule height 1.0pt}
+\vspace{13pt}
+\begin{center}
+{\sffamily\LARGE\bfseries\color{NavyDark} HCCF 的复现与改进}\\[5pt]
+{\sffamily\Large\color{NavyDark}超图传播和文本特征对推荐排序的影响}\\[11pt]
+李汉烽（24334067）\qquad 曾俊杰（24334005）\\[4pt]
+{\small 代码仓库\quad \url{https://github.com/Linexox/HCCF-2026ML}}
+\end{center}
+\vspace{3pt}
+\noindent\topic{摘要}我们在 ReChorus 上复现了超图对比协同过滤模型 HCCF，并用五种推荐算法作对照。在 Amazon Grocery 上，去掉超图分支和对比损失后，NDCG@20 反而从 0.02484 升到 0.02697。我们检查了两条分支逐层输出的大小，调整超图的聚合方式，再用商品或电影的文本特征训练模型。这样得到的 SemHCCF 在 Grocery 上将 NDCG@20 提高到 0.02819。在 MovieLens-1M 上，我们进一步让电影文本参与超图传播，双超图模型的 Recall@20 达到 0.10941。
 
-\begin{abstract}
-\noindent 图协同过滤模型常受限于交互稀疏与局部邻域过平滑。本文基于 ReChorus 框架复现超图对比协同过滤模型 HCCF（SIGIR'22），并在统一全量排序协议下与 LightGCN、DirectAU、BPRMF、NeuMF、BUIR 在 Amazon Grocery 和 MovieLens-1M 两个内置数据集上开展系统对比。定量诊断揭示原版 HCCF 存在两项核心瓶颈：（1）未归一化超图传播 $H H^\top E$ 引发谱范数爆炸，第 2 层超图嵌入范数达局部图卷积的 $6.4\times \sim 9.0\times$，淹没细粒度局部信号；（2）纯 ID 建模缺少内容先验，而直接池化预训练文本嵌入存在高达 $0.9371$ 的余弦各向异性，套用批内对比损失会造成假负样本排斥。为此，本文受 GraphGPT 与 RLMRec 启发提出 \textbf{SemHCCF}，通过余弦 Softmax 路由与对称超边度归一化严格约束超图算子谱范数 $\le 1$，结合均值中心化与无排斥余弦重建实现训练期语义蒸馏与零线上语言模型开销，并提供面向稠密场景的可选双超图融合变体（SemHCCF-Dual）。在统一全量排序评测下，SemHCCF 在 Amazon Grocery 上取得 $\text{NDCG@20}=0.02819$（超边数 $K_h=256$ 时达 $0.02854$），较原版 HCCF 提升 $13.5\%$、较最强基线 LightGCN 提升 $10.1\%$（对全部 6 个对比模型 95\% 配对 Bootstrap 检验均显著）；在 MovieLens-1M 上，SemHCCF-Dual 取得全场最高 $\text{HR@20}=0.41150$ 与 $\text{Recall@20}=0.10941$，$\text{NDCG@20}=0.09335$ 较原版 HCCF 提升 $34.7\%$、较 LightGCN 显著提升 $17.6\%$。
+\section{复现中遇到的问题}
+在用户与物品构成的二部图上，用户通过共同购买的商品建立联系。两个用户即使偏好相近，也可能买过完全不同的商品。HCCF~\cite{hccf} 让每条超边连接多个用户或多个物品，给这些节点增加一条交换信息的路径。
 
-\medskip
-\noindent\textbf{关键词：}推荐系统；协同过滤；超图神经网络；谱归一化；语义对齐；ReChorus
-\end{abstract}
+我们在 ReChorus 2.0~\cite{rechorus} 中分别运行了完整模型和只保留局部图卷积的版本。在 Grocery 上，有 853 名用户能在完整模型推荐的前 20 件商品里找到目标商品。只用局部图卷积时，这个数字增加到 984。两条分支在每层直接相加，各自对结果的影响有多大？
 
-% ====================================================================
-\section{背景介绍与问题动机}
-% ====================================================================
-
-\subsection{研究背景}
-隐式反馈下的 Top-$K$ 协同过滤（CF）是推荐系统的核心范式。以 LightGCN~\cite{lightgcn} 为代表的二部图卷积模型通过多跳消息传递显著优于传统矩阵分解（BPRMF~\cite{bpr}）与神经协同过滤（NeuMF~\cite{neumf}），但仍受限于两类瓶颈：真实交互高度稀疏导致局部邻域难以捕捉跨社区高阶依赖；堆叠多层图卷积又易引发表示过平滑。为此，Xia 等人提出超图对比协同过滤 \textbf{HCCF}~\cite{hccf}，将局部二部图卷积、可学习全局超图传播与图--超图跨视图对比学习相结合。本项目以 ReChorus 2.0~\cite{rechorus} 为统一实验平台，先完成原版 HCCF 与五种同类别推荐基线（BPRMF~\cite{bpr}、NeuMF~\cite{neumf}、LightGCN~\cite{lightgcn}、BUIR~\cite{buir}、DirectAU~\cite{directau}）的全量排序复现对比，再基于复现中的定量诊断提出改进模型 \textbf{SemHCCF}。
-
-\subsection{复现观察、定量诊断与改进启发}
-在统一预算（32 维嵌入、4096 批大小、全量物品排序）下复现原版 HCCF 后，我们观察到两项反常现象：（1）在 Amazon Grocery 消融中，完整 HCCF（$\text{NDCG@20}=0.02484$）反而不及关闭超图与对比损失的纯图分支 \texttt{HCCF w/o Hyper}（$0.02697$）；（2）在 MovieLens-1M 上，原版 HCCF（$0.06928$）在六个模型中仅居第 5。逐层权重与嵌入几何诊断（图~\ref{fig:diag}）定位出两项根因：
-
-\begin{enumerate}
-  \item \textbf{未归一化超图卷积的谱范数爆炸}：原版 HCCF 以 $H H^\top E$ 直接传播且未做超边度归一化，算子谱范数随节点数膨胀。实测原版 HCCF 在 Grocery 上 L1/L2 超图嵌入 $L_2$ 范数均值达局部 GCN 的 $5.2\times/6.4\times$；在 ML-1M 上更达 $8.5\times/9.0\times$，用户--物品范数失衡达 $10.4\times$（$0.690$ vs.\ $7.183$），低秩超图项占据超 90\% 能量并淹没局部协同信号。
-  \item \textbf{纯 ID 稀疏瓶颈与语义各向异性陷阱}：受 GraphGPT~\cite{graphgpt} 的图--文语义对齐与 RLMRec~\cite{rlmrec} 表征蒸馏范式启发，我们尝试以离线冻结的预训练语言模型引入物品元数据语义先验；但实测表明，原始文本嵌入经用户历史池化后产生严重余弦各向异性（ML-1M 均值 $0.9371$，Grocery 均值 $0.5946$）。若直接施加批内 InfoNCE 对齐，兴趣相近的用户会被当成假负样本排斥。
-\end{enumerate}
-
-据此，我们提出 \textbf{SemHCCF}：以\textbf{谱归一化超图路由}消除范数爆炸，以\textbf{均值中心化 + 无排斥余弦重建对齐}在推理零开销下安全蒸馏文本语义。
-
-\begin{figure}[t]
+\begin{figure}[H]
   \centering
   \includegraphics[width=\textwidth]{figures/fig1_diagnostics.pdf}
-  \caption{原版 HCCF 与原始语义先验的两项定量诊断：(a) 原版 HCCF 在 L1/L2 层出现 $5.2\times \sim 9.0\times$ 的超图/GCN 范数爆炸，SemHCCF 谱归一化将其稳定在 $0.33\times/0.14\times$；(b) 均值中心化显著消除用户语义先验的余弦各向异性。}
+  \caption{左图比较同一层超图与局部图输出的平均 $L_2$ 范数之比，横轴为对数刻度。右图比较物品向量中心化前后，不同用户的历史向量之间的平均余弦相似度。}
   \label{fig:diag}
 \end{figure}
+我们取验证集上表现最好的权重，关闭随机丢边，逐层记录相加前的两个向量。图~\ref{fig:diag} 中，原版第二层超图输出的平均范数在 Grocery 上是局部图的 7.92 倍，在 MovieLens-1M 上是 13.33 倍。我们据此调整超图消息的权重，并考察能否从商品描述和电影题材中补充交互图缺少的信息。
 
-% ====================================================================
-\section{原版 HCCF 方法论与 ReChorus 复现}
-% ====================================================================
 
-\subsection{符号定义与问题形式化}
-设用户集合为 $\mathcal{U}$（$|\mathcal{U}|=M$），物品集合为 $\mathcal{I}$（$|\mathcal{I}|=N$），训练集隐式反馈交互矩阵为 $R \in \{0,1\}^{M \times N}$。构造对称二部图邻接矩阵及其对称归一化形式：
+\clearpage
+\section{在 ReChorus 中复现 HCCF}
+\subsection{从交互记录到推荐列表}
+设 $M$ 名用户和 $N$ 件物品的训练记录构成矩阵 $R\in\{0,1\}^{M\times N}$。若用户 $u$ 与物品 $i$ 有过交互，则 $R_{ui}=1$。我们用节点度矩阵 $D$ 对邻接矩阵 $A$ 归一化，减小热门物品在聚合时的权重。
 \begin{equation}
   A = \begin{pmatrix} 0 & R \\ R^\top & 0 \end{pmatrix}, \qquad
-  \tilde{A} = D^{-1/2} A D^{-1/2},
+  \tilde{A} = D^{-1/2} A D^{-1/2}.
 \end{equation}
-其中 $D$ 为节点度对角矩阵。令初始可学习嵌入矩阵为 $E^{(0)} = [E_u^{(0)};\, E_i^{(0)}] \in \mathbb{R}^{(M+N)\times d}$，$d$ 为隐空间维度。推荐模型的目标是对任意用户 $u \in \mathcal{U}$ 与未交互候选物品 $i \in \mathcal{I}\setminus\mathcal{N}_{\text{train}}(u)$ 计算偏好得分 $\hat{y}_{u,i} = (e_u^*)^\top e_i^*$ 并按降序输出 Top-$K$ 列表。
 
-\subsection{双视图局部--全局传播}
-原版 HCCF 在每一层 $l \in \{1,\dots,L\}$ 并行执行局部图卷积与全局超图传播：
+用户和物品各有一个 $d$ 维可学习向量，按行拼成 $E^{(0)}=[E_u^{(0)};\,E_i^{(0)}]$。经过 $L$ 层传播得到最终表示 $E^*$。给定用户 $u$，模型按内积 $\hat y_{ui}=(e_u^*)^\top e_i^*$ 对候选物品降序排列，推荐前 $K$ 件。
+
+\subsection{局部图与超图怎样交换信息}
+局部图卷积沿交互边聚合邻居。超图分支分别为用户和物品学习投影矩阵 $W_u,W_i\in\mathbb{R}^{d\times K_h}$，将初始向量投影到 $K_h$ 条超边上。第 $l$ 层的计算为
 \begin{align}
   \bar{E}^{(l)} &= \operatorname{DropEdge}(\tilde{A},\, \rho)\, E^{(l-1)}, \\
   H_u &= E_u^{(0)} W_u \in \mathbb{R}^{M \times K_h}, \qquad H_i = E_i^{(0)} W_i \in \mathbb{R}^{N \times K_h}, \\
-  \Gamma_u^{(l)} &= \tilde{H}_u \left(\tilde{H}_u^\top E_u^{(l-1)}\right), \qquad
+  \label{eq:agg}\Gamma_u^{(l)} &= \tilde{H}_u \left(\tilde{H}_u^\top E_u^{(l-1)}\right), \qquad
   \Gamma_i^{(l)} = \tilde{H}_i \left(\tilde{H}_i^\top E_i^{(l-1)}\right),
 \end{align}
-其中 $W_u, W_i \in \mathbb{R}^{d \times K_h}$ 为可学习超边投影矩阵，$K_h$ 为隐式超边数量，$\rho \in (0,1]$ 为边保留率，$\tilde{H}_u, \tilde{H}_i$ 为经 Dropout 扰动后的超图关联矩阵。两视图在每层直接相加并经跨层求和读出最终表示：
+其中 $\rho$ 是训练时的保留率。局部图随机保留部分交互边，超图对关联矩阵 $H_u,H_i$ 做 Dropout，得到 $\tilde H_u,\tilde H_i$。式~\eqref{eq:agg}先将用户信息汇总到超边，再从超边分发给用户。按括号中的顺序相乘，中间矩阵只有 $K_h\times d$ 个元素，省去了 $M\times M$ 的用户相似度矩阵。物品侧的计算相同。
 \begin{equation}
   E^{(l)} = \bar{E}^{(l)} + \Gamma^{(l)}, \qquad
   \Gamma^{(l)} = [\Gamma_u^{(l)};\, \Gamma_i^{(l)}], \qquad
   E^* = \sum_{l=0}^{L} E^{(l)}.
 \end{equation}
-从上式可见，由于超图关联矩阵 $H_u, H_i$ 未经超边度归一化，传播算子 $H H^\top$ 的谱半径缺乏上界约束；当训练中嵌入逐渐聚集时，$\|\Gamma^{(l)}\|_2$ 迅速超过 $\|\bar{E}^{(l)}\|_2$ 数倍，进而破坏层间求和表示的尺度平衡。
 
-\subsection{跨视图对比学习与联合目标}
-为利用全局超图结构指导局部协同表示，HCCF 对每层的局部图嵌入 $\bar{E}^{(l)}$ 与超图嵌入 $\Gamma^{(l)}$ 在批内用户 $\mathcal{B}_u$ 与物品 $\mathcal{B}_i$ 上施加跨视图 InfoNCE 对比损失：
-\begin{equation}
-  \mathcal{L}_{\text{SSL}} = \sum_{l=1}^{L} \left[
-    \mathcal{L}_{\text{InfoNCE}}\!\left(\bar{E}_u^{(l)},\, \Gamma_u^{(l)};\, \mathcal{B}_u\right)
-    + \mathcal{L}_{\text{InfoNCE}}\!\left(\bar{E}_i^{(l)},\, \Gamma_i^{(l)};\, \mathcal{B}_i\right)
-  \right],
-\end{equation}
-其中单侧对比项采用归一化余弦相似度与温度系数 $\tau$（记 $\hat{z}=z/\|z\|_2$）：
+\subsection{排序与跨视图对比}
+每个批次中，我们先对用户和正例物品分别去重，得到 $\mathcal B_u$ 和 $\mathcal B_i$。对同一节点，局部图与超图给出的向量构成正对，批内其余同类节点作为负例。记 $\hat z=z/\|z\|_2$，$\tau$ 为温度，则单侧损失为
 \begin{equation}
   \mathcal{L}_{\text{InfoNCE}}(Z_1, Z_2; \mathcal{B}) =
   -\frac{1}{|\mathcal{B}|}\sum_{v \in \mathcal{B}}
   \log \frac{\exp\!\left(\hat{z}_{1,v}^\top \hat{z}_{2,v} / \tau\right)}
             {\sum_{v' \in \mathcal{B}} \exp\!\left(\hat{z}_{1,v}^\top \hat{z}_{2,v'} / \tau\right)}.
 \end{equation}
-结合成对排序损失 $\mathcal{L}_{\text{BPR}} = -\frac{1}{|\mathcal{O}|}\sum_{(u,i^+,i^-)\in\mathcal{O}} \log \sigma(\hat{y}_{u,i^+} - \hat{y}_{u,i^-})$ 与 $L_2$ 正则，原版 HCCF 的总训练目标为：
+实现中用局部图输出作参照，停止对比损失在这一侧的梯度。把每层的用户项和物品项相加，得到
+\begin{equation}
+  \mathcal{L}_{\text{SSL}} = \sum_{l=1}^{L} \left[
+    \mathcal{L}_{\text{InfoNCE}}\!\left(\bar{E}_u^{(l)},\, \Gamma_u^{(l)};\, \mathcal{B}_u\right)
+    + \mathcal{L}_{\text{InfoNCE}}\!\left(\bar{E}_i^{(l)},\, \Gamma_i^{(l)};\, \mathcal{B}_i\right)
+  \right].
+\end{equation}
+
+对三元组 $(u,i^+,i^-)$，BPR~\cite{bpr} 最小化 $-\log\sigma(\hat y_{ui^+}-\hat y_{ui^-})$，使正例得分高于未交互物品。将批内排序损失取平均，再加入对比项和参数正则项，得到
 \begin{equation}
   \mathcal{L}_{\text{HCCF}} = \mathcal{L}_{\text{BPR}} + \lambda_1 \mathcal{L}_{\text{SSL}} + \lambda_2 \|\Theta\|_2^2.
 \end{equation}
-在 ReChorus 复现中，我们构建了统一的训练与全量物品排序评测流程，保证 HCCF 与全部同类基线在完全一致的样本流与排序口径下严格可比。
 
-% ====================================================================
-\section{创新改进方法：SemHCCF}
-% ====================================================================
-
-\subsection{总体架构}
-为同时根治原版 HCCF 的超图谱爆炸问题并安全引入预训练文本语义，本文提出 \textbf{SemHCCF}，其完整架构如图~\ref{fig:arch} 所示。模型在训练阶段由三条协同路径构成：（1）局部二部图卷积分支；（2）谱归一化结构超图路由分支（及面向稠密场景的可选语义引导超图分支）；（3）离线冻结文本编码器驱动的均值中心化语义重建对齐分支。在默认配置下，语义对齐支路仅用于训练期表征蒸馏，推理阶段完全移除；即便在启用语义超图与残差融合的扩展变体（SemHCCF-Dual）中，所有节点嵌入亦可在训练后离线预计算固化，因此线上检索阶段均仅执行纯向量点积，与原版 HCCF 具有相同的线上推理复杂度。
-
-\begin{figure}[htbp]
-  \centering
-  \resizebox{\textwidth}{!}{%
-  \begin{tikzpicture}[
-    font=\sffamily\footnotesize,
-    panel/.style={rounded corners=4pt, line width=0.8pt},
-    op/.style={circle, draw=NavyDark, fill=white, inner sep=0pt, minimum size=0.54cm, line width=0.9pt, font=\sffamily\small\bfseries},
-    loss/.style={draw=PinkAcc, rounded corners=8pt, fill=white, text=PinkAcc, font=\sffamily\scriptsize\bfseries, inner sep=3.5pt, line width=0.9pt},
-    arr/.style={-{Stealth[length=2.1mm,width=1.6mm]}, line width=0.85pt, draw=NavyDark},
-    darr/.style={-{Stealth[length=2.1mm,width=1.6mm]}, line width=0.85pt, draw=BlueAcc, dashed},
-    larr/.style={-{Stealth[length=2.0mm,width=1.5mm]}, line width=0.8pt, draw=PinkAcc, densely dotted},
-    embcell/.style={draw=white, line width=0.35pt}
-  ]
-
-    % =================================================================
-    % 0. TRAINING-ONLY BACKGROUND ENCLOSURE (Semantic Distillation)
-    % =================================================================
-    \draw[draw=BlueAcc, dashed, rounded corners=6pt, fill=BlueBg!42, line width=0.9pt]
-      (-0.50, -3.65) rectangle (17.25, -1.18);
-    \node[font=\sffamily\scriptsize\bfseries, text=BlueAcc, anchor=north west] at (-0.35, -3.70)
-      {训练期语义对齐蒸馏支路（推理期完全移除，零语言模型开销）};
-
-    % =================================================================
-    % 1. COLUMN 1: INPUTS (Bipartite Graph, ID Embedding Matrix, Text)
-    % =================================================================
-    % 1a. Bipartite Graph Icon (x: -0.35..2.20, y: 1.50..3.60)
-    \draw[panel, draw=OrangeAcc!70, fill=WarmBg!45] (-0.35, 1.50) rectangle (2.20, 3.60);
-    \node[font=\sffamily\scriptsize\bfseries, text=NavyDark] at (0.92, 3.36) {二部交互图 $\mathcal{G}(\tilde{A})$};
-    \foreach \y/\idx in {2.92/1, 2.38/2, 1.84/3}{
-      \node[circle, fill=OrangeAcc!85, draw=NavyDark, line width=0.5pt, minimum size=0.26cm, inner sep=0pt] (u\idx) at (0.28, \y) {};
-    }
-    \foreach \y/\idx in {2.92/1, 2.38/2, 1.84/3}{
-      \node[rectangle, rounded corners=1.2pt, fill=BlueAcc!85, draw=NavyDark, line width=0.5pt, minimum size=0.25cm, inner sep=0pt] (i\idx) at (1.58, \y) {};
-    }
-    \draw[NavyDark!75, line width=0.65pt] (u1)--(i1) (u1)--(i2) (u2)--(i2) (u3)--(i2) (u3)--(i3);
-    \draw[NavyDark!45, dashed, line width=0.65pt] (u2)--(i1);
-    \node[font=\sffamily\tiny, text=NavyDark!70] at (0.92, 1.63) {用户 $\mathcal{U}$ \quad\textemdash\quad 物品 $\mathcal{I}$};
-
-    % 1b. Learnable ID Embedding Matrix Icon (x: -0.35..2.20, y: -0.82..1.12)
-    \draw[panel, draw=NavyDark!60, fill=white] (-0.35, -0.82) rectangle (2.20, 1.12);
-    \node[font=\sffamily\scriptsize\bfseries, text=NavyDark] at (0.92, 0.88) {可学习嵌入 $E^{(0)}$};
-    \foreach \col/\opac in {0/75, 1/40, 2/90, 3/55, 4/30, 5/80}{
-      \fill[OrangeAcc!\opac, embcell] (0.24+\col*0.24, 0.30) rectangle ++(0.22, 0.22);
-    }
-    \foreach \col/\opac in {0/35, 1/85, 2/45, 3/70, 4/90, 5/50}{
-      \fill[OrangeAcc!\opac, embcell] (0.24+\col*0.24, 0.06) rectangle ++(0.22, 0.22);
-    }
-    \foreach \col/\opac in {0/80, 1/45, 2/65, 3/90, 4/35, 5/60}{
-      \fill[TealMain!\opac, embcell] (0.24+\col*0.24, -0.24) rectangle ++(0.22, 0.22);
-    }
-    \foreach \col/\opac in {0/40, 1/75, 2/30, 3/55, 4/85, 5/70}{
-      \fill[TealMain!\opac, embcell] (0.24+\col*0.24, -0.48) rectangle ++(0.22, 0.22);
-    }
-    \node[font=\sffamily\tiny, text=OrangeAcc!90!black] at (-0.02, 0.29) {$E_u$};
-    \node[font=\sffamily\tiny, text=TealMain!90!black] at (-0.02, -0.25) {$E_i$};
-    \node[font=\sffamily\tiny, text=NavyDark!70] at (0.92, -0.66) {$\mathbb{R}^{(M+N)\times d}$};
-
-    % 1c. Item Metadata + Frozen Text Encoder (bottom-left inside blue box)
-    \draw[fill=white, draw=NavyDark!75, rounded corners=1.5pt, line width=0.7pt] (-0.22, -2.75) rectangle (0.78, -1.75);
-    \foreach \yy/\ww in {-1.95/0.72, -2.13/0.60, -2.31/0.75, -2.49/0.48}{
-      \draw[NavyDark!55, line width=0.8pt] (-0.08, \yy) -- ++(\ww, 0);
-    }
-    \node[font=\sffamily\tiny, text=NavyDark] at (0.28, -2.98) {物品元数据};
-    \node[font=\sffamily\tiny, text=NavyDark!65] at (0.28, -3.20) {标题/品牌/题材};
-
-    % Frozen Encoder Trapezoid
-    \draw[fill=BlueAcc!18, draw=BlueAcc, line width=0.9pt]
-      (1.24, -1.65) -- (3.00, -1.88) -- (3.00, -2.62) -- (1.24, -2.85) -- cycle;
-    \node[font=\sffamily\scriptsize\bfseries, text=NavyDark, align=center] at (2.10, -2.25) {预训练\\文本编码器};
-    % Vector Padlock icon (universally denotes Frozen weights)
-    \draw[fill=white, draw=BlueAcc, line width=0.75pt, rounded corners=0.8pt] (2.60, -1.76) rectangle (2.88, -1.55);
-    \draw[BlueAcc, line width=0.75pt] (2.66, -1.55) arc[start angle=180, end angle=0, radius=0.08];
-    \node[font=\sffamily\tiny\bfseries, text=BlueAcc] at (2.12, -3.04) {离线冻结编码};
-    \draw[arr] (0.78, -2.25) -- (1.24, -2.25);
-
-    % =================================================================
-    % 2. COLUMN 2: DUAL-VIEW COLLABORATIVE PROPAGATION (L Layers)
-    % =================================================================
-    % Layer repetition container
-    \draw[draw=NavyDark!35, dashed, rounded corners=6pt, line width=0.75pt]
-      (2.75, -0.96) rectangle (10.12, 3.68);
-    \node[font=\sffamily\scriptsize\bfseries, fill=white, text=NavyDark!80, inner sep=2.5pt] at (5.75, 3.68)
-      {第 $l=1,\dots,L$ 层双视图协同传播};
-
-    % 2a. Local Bipartite GCN Branch (top)
-    \draw[panel, draw=OrangeAcc, fill=WarmBg!65] (2.98, 1.72) rectangle (8.36, 3.36);
-    \node[font=\sffamily\scriptsize\bfseries, text=OrangeAcc!85!black, anchor=west] at (3.12, 3.12)
-      {局部二部图卷积分支（DropEdge $\rho$）};
-    % Mini neighborhood aggregation icon (shifted cleanly left)
-    \node[circle, fill=OrangeAcc!85, draw=NavyDark, line width=0.5pt, minimum size=0.28cm, inner sep=0pt] (gc0) at (4.10, 2.38) {};
-    \foreach \ang/\r in {145/0.60, 180/0.60, 215/0.60}{
-      \node[rectangle, rounded corners=1pt, fill=BlueAcc!75, draw=NavyDark, line width=0.45pt, minimum size=0.20cm, inner sep=0pt] (gn\ang) at ($(gc0)+(\ang:\r)$) {};
-      \draw[-{Stealth[length=1.4mm]}, OrangeAcc!85!black, line width=0.65pt] (gn\ang) -- (gc0);
-    }
-    % Clean compact equation well separated from icon and output bar
-    \node[font=\sffamily\scriptsize, text=NavyDark] at (6.02, 2.55) {$\bar{E}^{(l)} = \tilde{A}_{\rho}\, E^{(l-1)}$};
-    \node[font=\sffamily\tiny, text=NavyDark!70] at (6.02, 2.12) {细粒度局部协同邻域聚合};
-    \draw[arr, line width=0.7pt] (4.30, 2.38) -- (4.80, 2.38);
-    \draw[arr, line width=0.7pt] (7.22, 2.38) -- (7.76, 2.38);
-    % Output feature bar for local GCN
-    \foreach \k/\opac in {0/85, 1/50, 2/75, 3/35, 4/90}{
-      \fill[OrangeAcc!\opac, embcell] (7.86, 1.94+\k*0.21) rectangle ++(0.24, 0.19);
-    }
-    \node[font=\sffamily\tiny\bfseries, text=OrangeAcc!90!black] at (7.98, 1.81) {$\bar{E}^{(l)}$};
-
-    % 2b. Spectrally-Normalized Hypergraph Branch (middle — Core Innovation)
-    \draw[panel, draw=TealMain, fill=WashBg!80, line width=1.05pt] (2.98, -0.82) rectangle (8.36, 1.48);
-    \node[font=\sffamily\scriptsize\bfseries, text=TealMain!95!black, anchor=west] at (3.12, 1.24)
-      {谱归一化结构超图路由};
-    % Spectral norm badge (cleanly separated from title)
-    \node[fill=TealMain, text=white, rounded corners=2.5pt, font=\sffamily\tiny\bfseries, inner sep=2.2pt] at (7.52, 1.24)
-      {谱上界 $\|M\|_2 \le 1$};
-
-    % Step 1: Softmax probability matrix P (shaded heatmap grid)
-    \foreach \r/\c/\opac in {0/0/85,0/1/20,0/2/30, 1/0/25,1/1/80,1/2/35, 2/0/15,2/1/35,2/2/90, 3/0/70,3/1/25,3/2/20}{
-      \fill[TealMain!\opac, embcell] (3.18+\c*0.21, -0.02+\r*0.21) rectangle ++(0.19, 0.19);
-    }
-    \draw[TealMain!70, line width=0.5pt] (3.17, -0.03) rectangle (3.82, 0.83);
-    \node[font=\sffamily\tiny\bfseries, text=NavyDark] at (3.50, -0.22) {$P$};
-    \node[font=\sffamily\tiny, text=TealMain!90!black] at (3.99, 0.40) {$\times$};
-
-    % Diagonal matrix icon D_e^{-1/2}
-    \draw[fill=white, draw=TealMain, line width=0.6pt] (4.16, 0.14) rectangle (4.68, 0.66);
-    \foreach \d in {0,1,2}{
-      \fill[TealMain] (4.25+\d*0.15, 0.57-\d*0.15) circle (0.042);
-    }
-    \node[font=\sffamily\tiny\bfseries, text=NavyDark] at (4.42, -0.22) {$D_e^{-1/2}$};
-    \node[font=\sffamily\tiny, text=TealMain!90!black] at (3.96, -0.58) {软路由 $H_{\mathrm{norm}}$};
-    \draw[arr, line width=0.7pt] (4.70, 0.40) -- (5.08, 0.40);
-
-    % Step 2: Translucent Overlapping Hyperedge Ellipses (universal hypergraph motif)
-    \draw[fill=TealMain!22, draw=TealMain!80, line width=0.7pt, rotate around={18:(5.90,0.58)}]
-      (5.90, 0.58) ellipse (0.72cm and 0.32cm);
-    \draw[fill=BlueAcc!20, draw=BlueAcc!80, line width=0.7pt, rotate around={-20:(6.16,0.22)}]
-      (6.16, 0.22) ellipse (0.72cm and 0.30cm);
-    \draw[fill=OrangeAcc!18, draw=OrangeAcc!75, line width=0.7pt, rotate around={5:(5.70,0.16)}]
-      (5.70, 0.16) ellipse (0.56cm and 0.26cm);
-    \foreach \x/\y in {5.48/0.52, 5.90/0.64, 6.32/0.58, 5.62/0.16, 6.06/0.24, 6.50/0.14}{
-      \fill[NavyDark] (\x, \y) circle (0.052);
-    }
-    \node[font=\sffamily\tiny, text=NavyDark] at (6.02, -0.34) {$H_{\mathrm{norm}}H_{\mathrm{norm}}^\top E^{(l-1)}$};
-    \node[font=\sffamily\tiny, text=TealMain!90!black] at (6.02, -0.60) {节点 $\to$ 超边 $\to$ 节点};
-    \draw[arr, line width=0.7pt] (6.88, 0.40) -- (7.76, 0.40)
-      node[midway, above, font=\sffamily\tiny\bfseries, text=TealMain] {$\times\alpha$};
-
-    % Output feature bar for Hypergraph
-    \foreach \k/\opac in {0/45, 1/85, 2/60, 3/90, 4/40}{
-      \fill[TealMain!\opac, embcell] (7.86, -0.10+\k*0.21) rectangle ++(0.24, 0.19);
-    }
-    \node[font=\sffamily\tiny\bfseries, text=TealMain!90!black] at (7.98, -0.28) {$\Gamma^{(l)}$};
-
-    % =================================================================
-    % 3. COLUMN 2 BOTTOM: ISOTROPIC CENTERING SPHERE + OPTIONAL SEM HG
-    % =================================================================
-    % 3a. Anisotropic Cone -> Isotropic Sphere Diagram
-    \draw[panel, draw=BlueAcc!75, fill=white] (3.45, -3.32) rectangle (6.95, -1.34);
-    \node[font=\sffamily\scriptsize\bfseries, text=NavyDark] at (5.20, -1.55) {均值中心化与训练集池化};
-    \draw[draw=NavyDark!50, line width=0.6pt, fill=PinkAcc!8] (4.30, -2.38) circle (0.48);
-    \foreach \ang in {22, 36, 48, 62}{
-      \draw[-{Stealth[length=1.2mm]}, PinkAcc, line width=0.7pt] (4.30, -2.38) -- ++(\ang:0.42);
-    }
-    \node[font=\sffamily\tiny, text=PinkAcc] at (4.30, -3.05) {原始塌缩 ($0.94$)};
-    \draw[arr, line width=0.75pt] (4.86, -2.38) -- (5.46, -2.38)
-      node[midway, above, font=\sffamily\tiny] {$-\bar{s}$};
-    \draw[draw=NavyDark!50, line width=0.6pt, fill=BlueBg] (6.08, -2.38) circle (0.48);
-    \foreach \ang in {20, 115, 210, 305}{
-      \draw[-{Stealth[length=1.2mm]}, BlueAcc, line width=0.7pt] (6.08, -2.38) -- ++(\ang:0.42);
-    }
-    \node[font=\sffamily\tiny, text=BlueAcc] at (6.08, -3.05) {中心化先验 $\tilde{s}_v$};
-    \draw[arr] (3.00, -2.25) -- (3.45, -2.25);
-
-    % 3b. Optional Semantic Hypergraph Icon (dashed blue)
-    \draw[panel, draw=BlueAcc, dashed, fill=white, line width=0.85pt] (7.40, -3.32) rectangle (9.98, -1.34);
-    \node[font=\sffamily\scriptsize\bfseries, text=BlueAcc] at (8.69, -1.54) {可选：语义超图};
-    \node[font=\sffamily\tiny, text=NavyDark!70] at (8.69, -1.78) {（SemHCCF-Dual，稠密场景）};
-    \draw[fill=BlueAcc!18, draw=BlueAcc!80, line width=0.65pt, rotate around={14:(8.44,-2.38)}]
-      (8.44, -2.38) ellipse (0.54cm and 0.24cm);
-    \draw[fill=TealMain!18, draw=TealMain!80, line width=0.65pt, rotate around={-16:(8.90,-2.52)}]
-      (8.90, -2.52) ellipse (0.54cm and 0.24cm);
-    \foreach \x/\y in {8.15/-2.36, 8.54/-2.34, 8.84/-2.52, 9.20/-2.50}{
-      \fill[BlueAcc!90!black] (\x, \y) circle (0.048);
-    }
-    \node[font=\sffamily\tiny, text=BlueAcc] at (8.69, -3.05) {投影 $\phi(\tilde{s})\to H_{\mathrm{sem}}$};
-    \draw[darr] (6.95, -2.38) -- (7.40, -2.38);
-
-    % =================================================================
-    % 4. COLUMN 3: RESIDUAL SUM, LAYER POOLING, MLP RECONSTRUCTION HEAD
-    % =================================================================
-    % Residual Addition Operator Circle
-    \node[op, fill=WashBg] (plus) at (9.48, 1.40) {$+$};
-    \node[font=\sffamily\tiny, text=NavyDark!75] at (9.48, 1.88) {残差相加};
-
-    % Multi-Layer Mean Pooling (widened for crisp non-overlapping labels)
-    \draw[panel, draw=TealMain!85, fill=WashBg!45] (10.48, 0.42) rectangle (13.06, 2.38);
-    \node[font=\sffamily\scriptsize\bfseries, text=NavyDark] at (11.77, 2.14) {跨层均值读出};
-    \foreach \x/\lbl/\col in {10.68/E^{(0)}/NavyDark, 11.16/E^{(1)}/TealMain, 11.64/E^{(2)}/BlueAcc}{
-      \foreach \k/\opac in {0/40, 1/80, 2/55, 3/90}{
-        \fill[\col!\opac, embcell] (\x, 0.90+\k*0.21) rectangle ++(0.22, 0.19);
-      }
-      \node[font=\sffamily\tiny, text=NavyDark] at (\x+0.11, 0.66) {$\lbl$};
-    }
-    \node[op, minimum size=0.48cm, font=\sffamily\tiny\bfseries] (meanop) at (12.56, 1.34) {$\bar{\Sigma}$};
-    \draw[arr, line width=0.7pt] (11.90, 1.34) -- (meanop.west);
-    \node[font=\sffamily\tiny, text=TealMain!90!black] at (12.56, 0.66) {$\frac{1}{L+1}\sum$};
-
-    % Cross-view SSL Loss (top)
-    \node[loss] (lssl) at (11.75, 3.85) {$\mathcal{L}_{\mathrm{SSL}}$（图--超图 InfoNCE）};
-
-    % Expanding MLP Reconstruction Head Trapezoid (generous height, zero text clip)
-    \draw[fill=white, draw=BlueAcc, line width=0.95pt]
-      (10.72, -1.78) -- (12.82, -1.48) -- (12.82, -2.86) -- (10.72, -2.56) -- cycle;
-    \node[font=\sffamily\scriptsize\bfseries, text=NavyDark, align=center] at (11.88, -2.17) {重建头 $\psi(\cdot)$\\{\tiny $d\!\to\!2d\!\to\!d_{\mathrm{sem}}$}};
-
-    % =================================================================
-    % 5. COLUMN 4: INFERENCE DOT PRODUCT & SEMANTIC ALIGNMENT LOSS
-    % =================================================================
-    % 5a. Inference Scoring Panel (top-right)
-    \draw[panel, draw=TealMain, fill=white, line width=1.0pt] (13.62, 0.34) rectangle (17.18, 2.56);
-    \node[font=\sffamily\scriptsize\bfseries, text=TealMain] at (15.40, 2.34) {全量排序推理（纯向量点积）};
-    % User & Item final vectors with non-overlapping labels cleanly to their left
-    \foreach \k/\opac in {0/85, 1/45, 2/70, 3/90}{
-      \fill[OrangeAcc!\opac, embcell] (14.08, 1.46+\k*0.14) rectangle ++(0.18, 0.12);
-      \fill[TealMain!\opac, embcell] (14.08, 0.66+\k*0.14) rectangle ++(0.18, 0.12);
-    }
-    \node[font=\sffamily\tiny\bfseries, text=OrangeAcc!90!black] at (13.86, 1.74) {$e_u^*$};
-    \node[font=\sffamily\tiny\bfseries, text=TealMain!90!black] at (13.86, 0.94) {$e_i^*$};
-    % Inner product circle
-    \node[op, fill=WashBg, minimum size=0.58cm, font=\sffamily\scriptsize\bfseries] (dot) at (15.05, 1.36) {$\langle\cdot,\cdot\rangle$};
-    \draw[arr, line width=0.7pt] (14.28, 1.74) -- (dot.north west);
-    \draw[arr, line width=0.7pt] (14.28, 0.94) -- (dot.south west);
-    % Ranked Top-K List Icon
-    \draw[fill=WashBg!55, draw=NavyDark!60, rounded corners=2pt, line width=0.65pt] (15.80, 0.72) rectangle (16.96, 2.02);
-    \fill[TealMain!90] (15.93, 1.72) rectangle ++(0.88, 0.16);
-    \fill[TealMain!65] (15.93, 1.46) rectangle ++(0.68, 0.16);
-    \fill[TealMain!45] (15.93, 1.20) rectangle ++(0.50, 0.16);
-    \fill[TealMain!28] (15.93, 0.94) rectangle ++(0.36, 0.16);
-    \node[font=\sffamily\tiny\bfseries, text=NavyDark] at (16.38, 0.53) {Top-$K$ 排序};
-    \draw[arr, line width=0.75pt] (dot.east) -- (15.80, 1.36);
-
-    % BPR Loss pill above scoring
-    \node[loss] (lbpr) at (15.40, 3.36) {$\mathcal{L}_{\mathrm{BPR}} + \lambda_2\|\Theta\|_2^2$};
-
-    % 5b. Cosine Angle Operator & Semantic Reconstruction Loss (bottom-right)
-    \node[op, draw=PinkAcc, fill=white, minimum size=0.80cm, font=\sffamily\tiny\bfseries, text=PinkAcc] (cosop) at (14.08, -2.17) {$1\!-\!\cos$};
-    \node[loss, align=center] (lsem) at (15.95, -2.17) {$\mathcal{L}_{\mathrm{sem}}$\\无排斥余弦重建};
-    \draw[larr] (cosop.east) -- (lsem.west);
-
-    % =================================================================
-    % 6. CONNECTING ARROWS (Forward Flow, Optional Branch, Loss Signals)
-    % =================================================================
-    % Inputs -> Dual-View Propagation
-    \draw[arr] (2.20, 2.55) -- (2.98, 2.55);
-    \draw[arr] (2.20, 0.25) -- (2.54, 0.25) |- (2.98, 2.15);
-    \draw[arr] (2.20, 0.25) -- (2.98, 0.25);
-
-    % Dual-View -> Residual Sum
-    \draw[arr] (8.36, 2.38) -- (8.82, 2.38) |- (plus.north west);
-    \draw[arr] (8.36, 0.40) -- (8.82, 0.40) |- (plus.south west);
-    % Optional semantic hypergraph -> Residual Sum
-    \draw[darr] (9.48, -1.34) -- (plus.south);
-
-    % Residual Sum -> Layer Mean Pooling -> Inference Scoring
-    \draw[arr] (plus.east) -- (10.48, 1.40);
-    \draw[arr] (13.06, 1.40) -- (13.62, 1.40);
-
-    % Final E* -> Reconstruction Head (training-only tap)
-    \draw[arr] (13.32, 1.40) -- (13.32, -0.58) -- (10.35, -0.58) |- (10.72, -2.17);
-    \node[font=\sffamily\tiny, text=NavyDark!75, fill=white, inner sep=1.5pt] at (11.82, -0.58) {$e_v^*$};
-
-    % Reconstruction Head & Centered Semantic Prior -> Cosine Loss
-    \draw[arr] (12.82, -2.17) -- (cosop.west);
-    \draw[arr] (6.08, -3.14) -- (6.08, -3.48) -- (14.08, -3.48) -- (cosop.south);
-    \node[font=\sffamily\tiny, text=BlueAcc, fill=BlueBg!42, inner sep=1.5pt] at (11.82, -3.48) {目标语义先验 $\tilde{s}_v$};
-
-    % Supervision / Loss arrows (routed cleanly clear of all text)
-    \draw[larr] (8.36, 2.90) -- (8.82, 2.90) |- ($(lssl.west)+(0,0.08)$);
-    \draw[larr] (8.36, 0.85) -- (9.08, 0.85) -- (9.08, 2.95) -- (9.95, 2.95) |- ($(lssl.west)+(0,-0.10)$);
-    \draw[larr] (15.40, 2.56) -- (lbpr.south);
-
-    % =================================================================
-    % 7. COMPACT SYMBOL LEGEND BAR (Bottom)
-    % =================================================================
-    \begin{scope}[yshift=-4.30cm, font=\sffamily\tiny, text=NavyDark!85]
-      \draw[arr] (0.15, 0) -- (0.80, 0); \node[anchor=west] at (0.86, 0) {前向表示流};
-      \draw[darr] (2.85, 0) -- (3.50, 0); \node[anchor=west] at (3.56, 0) {可选语义超图分支};
-      \draw[larr] (6.25, 0) -- (6.90, 0); \node[anchor=west] at (6.96, 0) {训练损失监督};
-      \node[op, minimum size=0.30cm, font=\sffamily\tiny\bfseries] at (9.35, 0) {$+$}; \node[anchor=west] at (9.58, 0) {残差相加};
-      \node[op, minimum size=0.30cm, font=\sffamily\tiny\bfseries] at (11.35, 0) {$\bar{\Sigma}$}; \node[anchor=west] at (11.58, 0) {层均值读出};
-      \node[op, minimum size=0.32cm, font=\sffamily\tiny\bfseries] at (13.45, 0) {$\langle\cdot\rangle$}; \node[anchor=west] at (13.68, 0) {向量内积};
-      \draw[fill=white, draw=BlueAcc, line width=0.6pt, rounded corners=0.6pt] (15.45, -0.09) rectangle (15.65, 0.05);
-      \draw[BlueAcc, line width=0.6pt] (15.49, 0.05) arc[start angle=180, end angle=0, radius=0.06];
-      \node[anchor=west] at (15.72, 0) {冻结参数};
-    \end{scope}
-
-  \end{tikzpicture}}
-  \caption{SemHCCF 总体模型架构与计算流图。上半区展示局部二部图卷积、谱归一化结构超图路由（软路由矩阵 $P$、度归一化 $D_e^{-1/2}$ 与节点--超边聚合/分发）及跨层均值读出；下半区展示训练期离线冻结编码器、各向同性均值中心化与轻量重建头 $\psi(\cdot)$，推理期仅保留上半区纯向量点积打分。}
-  \label{fig:arch}
+\clearpage
+\section{SemHCCF 的设计}
+\subsection{两条分支的相对大小}
+图~\ref{fig:arch} 展示了我们对两条分支的处理。原版超图的传播矩阵为 $HH^\top$。若 $H$ 的每个元素都放大一倍，传回节点的消息就会放大到四倍。局部图已按节点度做了归一化，超图中一条连接大量节点的超边却仍在累加消息。我们把超边上的求和改为加权平均，再控制它加回局部图时的比例。
+\begin{figure}[H]
+\centering
+\resizebox{\textwidth}{!}{%
+\begin{tikzpicture}[
+ font=\sffamily\small,text=NavyDark,
+ box/.style={draw=#1,fill=#1!5,rounded corners=3pt,line width=.7pt,minimum width=3.12cm,minimum height=1.12cm,align=center,inner sep=4pt},
+ flow/.style={draw=NavyDark,-{Stealth[length=2mm]},line width=.8pt},
+ opt/.style={flow,draw=BlueAcc,dashed},
+ loss/.style={flow,draw=PinkAcc,densely dotted}]
+ \draw[fill=WashBg!42,draw=TealMain!35,rounded corners=5pt] (3.58,-1.97) rectangle (10.32,2.22);
+ \node[text=TealMain,font=\sffamily\small\bfseries] at (6.95,1.9) {逐层传播 \quad $l=1,2$};
+ \node[box=NavyDark] (inputs) at (1.56,0) {用户和物品 ID\\[1pt]初始向量 $E^{(0)}$};
+ \node[box=OrangeAcc,minimum width=4.25cm] (local) at (6.18,.96) {局部图卷积\\[1pt]沿交互边聚合};
+ \node[box=TealMain,minimum width=4.25cm] (hyper) at (6.18,-.96) {结构超图\\[1pt]按超边权重聚合};
+ \node[draw=NavyDark,circle,fill=white,line width=.8pt,minimum size=8mm] (sum) at (9.45,0) {\large $+$};
+ \node[box=TealMain,minimum width=2.4cm] (pool) at (12.07,0) {跨层平均\\[1pt]$E^*$};
+ \node[box=NavyDark,minimum width=2.72cm] (out) at (15.33,0) {向量内积\\[1pt]推荐列表};
+ \draw[flow] (inputs.east) -- ++(.23,0) |- (local);
+ \draw[flow] (inputs.east) -- ++(.23,0) |- (hyper);
+ \draw[flow] (local.east) -| (sum.north);
+ \draw[flow] (hyper.east) -- ++(.32,0) |- (sum.west);
+ \draw[flow] (sum) -- (pool);
+ \draw[flow] (pool) -- (out);
+ \node[box=BlueAcc] (txt) at (1.56,-3.12) {物品文本\\[1pt]离线编码};
+ \node[box=BlueAcc,minimum width=3.35cm] (sem) at (5.24,-3.12) {物品向量中心化\\[1pt]聚合用户历史};
+ \node[box=BlueAcc,dashed,minimum width=3.68cm] (dual) at (9.45,-3.12) {语义超图与残差\\[1pt]仅 Dual};
+ \node[box=PinkAcc,minimum width=2.97cm] (rec) at (15.1,-3.12) {文本重建损失\\[1pt]$1-\cos(\psi(e_v),\tilde s_v)$};
+ \draw[flow] (txt) -- (sem);
+ \draw[opt] (sem) -- (dual);
+ \draw[opt] (dual.north) -- (sum.south);
+ \draw[opt] (dual.east) -- (12.82,-3.12) -- (12.82,-.92) -| (13.55,0);
+ \draw[loss] (sem.south) -- ++(0,-.52) -| (rec.south);
+ \draw[loss] (13.79,0) -- (13.79,-1.67) -| (rec.north);
+ \node[fill=white,font=\sffamily\footnotesize,text=PinkAcc] at (15.1,-1.71) {预测向量};
+ \node[fill=white,font=\sffamily\footnotesize,text=PinkAcc] at (10,-4.20) {目标向量};
+\end{tikzpicture}}
+\caption{SemHCCF 的计算过程。蓝色虚线表示 Dual 增加的两条路径，分别在每层传播时引入语义超图消息，在跨层平均后加入文本残差。}\label{fig:arch}
 \end{figure}
-
-\subsection{谱归一化超图路由与层均值聚合}
-为消除原版 HCCF 中未归一化超图关联矩阵的谱爆炸，SemHCCF 将节点到超边的分配改写为温度缩放的余弦 Softmax 软路由，并引入对称超边度归一化。对任意节点特征矩阵 $X \in \mathbb{R}^{n \times d}$（分别取 $E_u^{(0)}$ 与 $E_i^{(0)}$）与可学习超边原型矩阵 $W \in \mathbb{R}^{d \times K_h}$，定义：
+\subsection{按超边的总权重归一化}
+以用户为例，令 $X=E_u^{(0)}$，$W=W_u$。将 $X$ 的每一行和 $W$ 的每一列归一化到单位长度，计算用户与各条超边的余弦相似度。按行做 Softmax 后，$P_{vk}$ 表示节点 $v$ 分给第 $k$ 条超边的权重，$\tau_h$ 控制分配的集中程度。物品侧独立计算。
 \begin{equation}
+  \label{eq:route}
   P = \operatorname{softmax}\!\left(\frac{\hat{X}\hat{W}}{\tau_h}\right) \in \mathbb{R}^{n \times K_h}, \qquad
   H_{\text{norm}} = P D_e^{-1/2}, \qquad
-  (D_e)_{kk} = \sum_{v=1}^{n} P_{vk},
+  (D_e)_{kk} = \sum_{v=1}^{n} P_{vk}.
 \end{equation}
-其中 $\hat{X}$ 按行 $L_2$ 归一化、$\hat{W}$ 按列 $L_2$ 归一化，$\tau_h > 0$ 为路由温度。
-
-\paragraph{谱上界分析}
-记超图传播算子 $M = H_{\text{norm}} H_{\text{norm}}^\top = P D_e^{-1} P^\top$。由于 $P$ 为行随机矩阵（每行元素非负且和为 $1$），对任意全 $1$ 向量 $\mathbf{1} \in \mathbb{R}^n$ 有：
+传播矩阵 $M_h=H_{\text{norm}}H_{\text{norm}}^\top=P D_e^{-1}P^\top$ 的计算可以分成两步。先算 $D_e^{-1}P^\top E$，每条超边取所连节点的加权平均。再左乘 $P$，每个节点按自己的权重取回消息。由于 $P$ 每行之和为 1，
 \begin{equation}
-  M \mathbf{1} = P D_e^{-1} (P^\top \mathbf{1}) = P D_e^{-1} (D_e \mathbf{1}) = P \mathbf{1} = \mathbf{1}.
+M_h\mathbf{1}=P D_e^{-1}(P^\top\mathbf{1})=P D_e^{-1}D_e\mathbf{1}=P\mathbf{1}=\mathbf{1}.
 \end{equation}
-又因为 $M$ 为非负对称半正定矩阵，由 Perron--Frobenius 定理可知其全部特征值严格落在 $[0, 1]$ 区间内，即 $\|M\|_2 = \lambda_{\max}(M) \le 1$。因此对任意节点规模 $n$ 均有 $\|H_{\text{norm}} H_{\text{norm}}^\top E^{(l-1)}\|_2 \le \|E^{(l-1)}\|_2$，从数学上根除了超图范数爆炸。
-
-进一步，在每层引入受控残差权重 $\alpha$ 并采用 LightGCN~\cite{lightgcn} 风格的跨层均值读出：
+$M_h$ 对称、半正定，元素非负且行和为 1，因此最大特征值为 1，$\|M_h E\|_F\leq\|E\|_F$。给超图消息乘上系数 $\alpha$，再对初始表示和各层输出取平均，得到
 \begin{equation}
-  \Gamma^{(l)} = \alpha \begin{bmatrix} H_{u,\text{norm}} H_{u,\text{norm}}^\top E_u^{(l-1)} \\ H_{i,\text{norm}} H_{i,\text{norm}}^\top E_i^{(l-1)} \end{bmatrix}, \qquad
-  E^{(l)} = \bar{E}^{(l)} + \Gamma^{(l)}, \qquad
-  E^* = \frac{1}{L+1}\sum_{l=0}^{L} E^{(l)}.
+ \label{eq:message}
+ E^{(l)}=\bar E^{(l)}+\alpha\,
+ \operatorname{diag}(M_{h,u},M_{h,i})E^{(l-1)},\qquad
+ E^*=\frac{1}{L+1}\sum_{l=0}^L E^{(l)}.
 \end{equation}
+计算图~\ref{fig:diag} 的比值时，我们去掉用户和物品的占位节点，分别对每个分支的节点向量求 $L_2$ 范数再取平均。超图分支的输出已经乘以 $\alpha=0.15$。默认 SemHCCF 的第二层比值在 Grocery 上降到 0.00488，在 MovieLens-1M 上降到 0.12651。
 
-\subsection{各向同性语义先验构建}
-利用冻结的预训练文本编码器对物品元数据文本进行离线编码，得到原始归一化语义矩阵 $S \in \mathbb{R}^{N \times d_{\text{sem}}}$。为消除预训练语言模型表示空间的公共方向塌缩，对物品目录执行均值中心化与重新 $L_2$ 归一化：
+\clearpage
+\subsection{如何从物品文本得到用户特征}
+我们参考 GraphGPT~\cite{graphgpt} 和 RLMRec~\cite{rlmrec} 对图表示和文本表示的处理，先给每件物品配上文本。Grocery 使用商品标题、品牌、类别和描述，MovieLens-1M（下文简称 ML-1M）使用片名和题材。按物品 ID 对齐后，用冻结的 \texttt{all-mpnet-base-v2} 编码器生成 768 维单位向量 $s_i$。
+
+直接对看过的电影取平均，两个用户的向量往往很接近。我们对 ML-1M 中 6,032 名训练用户两两计算余弦相似度，均值达 0.9360。电影向量中共有的方向会在求平均时反复出现。为减小它的影响，我们先减去整个目录的均值，再把各个物品向量归一化。
 \begin{equation}
   \bar{s} = \frac{1}{N}\sum_{i=1}^{N} s_i, \qquad
   \tilde{s}_i = \frac{s_i - \bar{s}}{\|s_i - \bar{s}\|_2} \quad (i=1,\dots,N).
 \end{equation}
-随后，严格仅依据训练集交互集合 $\mathcal{N}_{\text{train}}(u)$ 聚合得到冻结的用户语义先验（杜绝任何验证/测试集泄露）：
+用户向量取自该用户在训练集中的交互记录。记这些物品的集合为 $\mathcal N_{\mathrm{train}}(u)$，则
 \begin{equation}
   \tilde{s}_u = \frac{\sum_{i \in \mathcal{N}_{\text{train}}(u)} \tilde{s}_i}{\left\|\sum_{i \in \mathcal{N}_{\text{train}}(u)} \tilde{s}_i\right\|_2}.
 \end{equation}
-如图~\ref{fig:diag}(b) 所示，该中心化操作将用户先验平均余弦相似度在 Amazon Grocery 上由 $0.5946$ 降至 $0.0128$，在 MovieLens-1M 上由 $0.9371$ 降至 $0.2509$，使语义先验真正具备个体区分度。
+中心化后，ML-1M 的用户间平均余弦相似度降至 0.2636。对 Grocery 的 14,681 名训练用户做同样计算，均值由 0.6008 降至 0.0115。图~\ref{fig:diag} 共统计了 Grocery 的 107,758,540 对用户和 ML-1M 的 18,189,496 对用户。
 
-\subsection{无排斥余弦重建对齐与可选语义超图分支}
-针对批内 InfoNCE 会将文本相近的用户或商品误判为负样本的问题，SemHCCF 借鉴 RLMRec~\cite{rlmrec} 蒸馏范式，构建两层 MLP 重建头 $\psi: \mathbb{R}^d \to \mathbb{R}^{d_{\text{sem}}}$ 将协同超图表示 $e_v^*$ 映射回中心化语义空间，在批内用户 $\mathcal{B}_u$ 与物品 $\mathcal{B}_i$ 上最小化无排斥余弦重建损失：
+\subsection{两种使用文本特征的方法}
+\topic{用文本监督训练}在默认的 SemHCCF 中，我们用两层感知机 $\psi$ 将 32 维协同表示先映射到 64 维，再还原为 768 维文本向量。两名用户可能喜欢同一类电影，因此重建时只比较每个节点的预测与自身目标。用户和物品分别求平均，得到
 \begin{equation}
   \mathcal{L}_{\text{sem}} =
   \frac{1}{|\mathcal{B}_u|}\sum_{u \in \mathcal{B}_u} \!\left(1 - \cos(\psi(e_u^*),\, \tilde{s}_u)\right)
   + \frac{1}{|\mathcal{B}_i|}\sum_{i \in \mathcal{B}_i} \!\left(1 - \cos(\psi(e_i^*),\, \tilde{s}_i)\right).
 \end{equation}
-该目标严格有界于 $[0,4]$、不引入批内假负样本排斥，且将语义约束通过反向传播吸收到 ID 嵌入中，推理期完全不需要调用 $\psi$ 或文本编码器。
+训练时，重建误差通过 $\psi$ 传回协同表示。排序时直接计算用户和物品向量的内积。
 
-此外，针对交互较稠密、物品按题材聚类明显的场景，SemHCCF 提供可选的\textbf{语义引导超图与尺度匹配残差融合变体}（记为 \textbf{SemHCCF-Dual}）：经两层投影器 $\phi: \mathbb{R}^{d_{\text{sem}}} \to \mathbb{R}^d$ 将 $\tilde{s}_v$ 映射为低维语义向量 $q_v$，按与式~(9) 相同的谱归一化规则构造语义超图 $H_{\text{sem}}$ 并与结构超图残差叠加；在最终读出处叠加与节点自身范数匹配的轻量语义方向残差 $e_v^{\text{out}} = e_v^* + \beta \|e_v^*\|_2 \cdot \hat{q}_v$（$\beta > 0$ 为融合系数）。最终联合训练损失为：
+\topic{让文本决定超边连接}在 SemHCCF-Dual（下文简称 Dual）中，两层感知机将 $\tilde s_v$ 投影到 32 维，得到 $q_v$。我们用 $q_v$ 代入式~\eqref{eq:route}中的 $X$，单独学习一套语义超边。每层都将语义超图的消息乘以 0.15 后加到式~\eqref{eq:message}的节点表示上。最后沿 $q_v$ 的方向加入残差，
+\begin{equation}
+ e_v^{\mathrm{out}}=e_v^*+\beta\|e_v^*\|_2\,q_v/\|q_v\|_2,\qquad \beta=0.1.
+\end{equation}
+Dual 在排序与重建时都使用融合后的向量。两种模型都用 $\lambda_{\mathrm{sem}}$ 调节重建项的权重。
 \begin{equation}
   \mathcal{L}_{\text{SemHCCF}} = \mathcal{L}_{\text{BPR}} + \lambda_1 \mathcal{L}_{\text{SSL}} + \lambda_{\text{sem}} \mathcal{L}_{\text{sem}} + \lambda_2 \|\Theta\|_2^2.
 \end{equation}
 
-% ====================================================================
-\section{实验设置与结果分析}
-% ====================================================================
+\topic{模型参数}两个模型默认都用 2 层和 128 条结构超边，$\lambda_2=10^{-6}$。从 HCCF 到 SemHCCF，保留率由 0.5 调到 0.8，对比温度由 0.1 调到 0.2。Grocery 上的 $\lambda_1$ 由 0.2 调到 0.02，ML-1M 上由 0.5 调到 0。SemHCCF 取 $\tau_h=0.2$、$\alpha=0.15$、$\lambda_{\mathrm{sem}}=0.1$。
 
-\subsection{实验环境、数据集与统一评测协议}
-全部实验均在单卡 NVIDIA RTX 3090（24\,GiB）、Python 3.10 与 PyTorch 2.3 环境下基于 ReChorus 2.0~\cite{rechorus} 统一复现与评测。选取框架内置的两个公开数据集 \textbf{Amazon Grocery and Gourmet Food} 与 \textbf{MovieLens-1M}（Top-$K$ 划分），统计信息见表~\ref{tab:data}；通过确定性 ID 映射恢复全部物品原始文本（Grocery 拼接标题、品牌、类目与描述；ML-1M 拼接电影标题与题材标签，零缺失），离线采用预训练句向量模型 \texttt{all-mpnet-base-v2} 编码得到 $d_{\text{sem}}=768$ 维语义特征。
-
-所有模型严格遵循统一超参预算：嵌入维度 $d=32$、批大小 $4096$、Adam 学习率 $10^{-3}$、最多训练 $100$ 轮且验证集 $\text{NDCG@20}$ 连续 $10$ 轮未提升则早停。测试阶段对全部物品排序（屏蔽训练集已交互物品），汇报 $\text{Recall@10/20}$、$\text{NDCG@10/20}$ 与 $\text{HR@20}$。对 SemHCCF，默认设 $L=2$、$K_h=128$、$\rho=0.8$、$\tau=\tau_h=0.2$、$\alpha=0.15$、$\lambda_{\text{sem}}=0.1$、$\lambda_2=10^{-6}$；$\lambda_1$ 在 Grocery 取 $0.02$、在 ML-1M 取 $0$；扩展变体 SemHCCF-Dual 取残差融合系数 $\beta=0.1$。
-
-\begin{table}[htbp]
-  \centering
-  \caption{实验数据集统计（ReChorus 内置数据集，全量物品排序协议）}
-  \label{tab:data}
-  \small
-  \begin{tabular}{lrrrrrr}
-    \toprule
-    数据集 & 用户数 $|\mathcal{U}|$ & 物品数 $|\mathcal{I}|$ & 训练交互数 & 验证交互数 & 测试交互数 & 交互稀疏度 \\
-    \midrule
-    Amazon Grocery & 14,681 & 8,713 & 121,892 & 14,681 & 14,681 & 99.88\% \\
-    MovieLens-1M   &  6,032 & 3,125 & 568,761 &  2,562 &  2,874 & 96.95\% \\
-    \bottomrule
-  \end{tabular}
-\end{table}
-
-\subsection{主实验对比与配对显著性检验}
-表~\ref{tab:main} 与图~\ref{fig:main} 汇总了双数据集全量排序主实验表现，图~\ref{fig:curves} 展示验证集 $\text{NDCG@20}$ 收敛轨迹，表~\ref{tab:boot} 给出 5,000 次配对用户 Bootstrap 显著性检验。
-
-\begin{table}[htbp]
-  \centering
-  \caption{Amazon Grocery 与 MovieLens-1M 全量排序主实验对比（加粗为列内最优，下划线为次优；Grocery 为留一法划分，故 $\text{HR@20}$ 与 $\text{Recall@20}$ 数值一致）}
-  \label{tab:main}
-  \small
-  \setlength{\tabcolsep}{4.8pt}
-  \resizebox{\textwidth}{!}{%
-  \begin{tabular}{llrrrrrr}
-    \toprule
-    数据集 & 模型 & 最佳轮次 & Recall@10 & NDCG@10 & HR@20 & Recall@20 & NDCG@20 \\
-    \midrule
-    \multirow{8}{*}{Amazon Grocery}
-      & \textbf{SemHCCF ($K_h=256$)} & 100 & \textbf{0.04366} & \textbf{0.02313} & \underline{0.06519} & \underline{0.06519} & \textbf{0.02854} \\
-      & \textbf{SemHCCF（默认）}      &  97 & \underline{0.04264} & \underline{0.02248} & \textbf{0.06546} & \textbf{0.06546} & \underline{0.02819} \\
-      & LightGCN                     &  99 & 0.04121 & 0.01978 & 0.06444 & 0.06444 & 0.02560 \\
-      & HCCF（原版复现）              &  68 & 0.03787 & 0.01974 & 0.05810 & 0.05810 & 0.02484 \\
-      & DirectAU                     &  73 & 0.03760 & 0.01878 & 0.05987 & 0.05987 & 0.02437 \\
-      & BPRMF                        &  72 & 0.03419 & 0.01789 & 0.05558 & 0.05558 & 0.02328 \\
-      & NeuMF                        &  47 & 0.02970 & 0.01414 & 0.05170 & 0.05170 & 0.01968 \\
-      & BUIR                         &  10 & 0.01376 & 0.00664 & 0.02316 & 0.02316 & 0.00901 \\
-    \midrule
-    \multirow{8}{*}{MovieLens-1M}
-      & BPRMF                        &  50 & \textbf{0.06538} & \textbf{0.08762} & \underline{0.40265} & \underline{0.10713} & \textbf{0.09741} \\
-      & \textbf{SemHCCF-Dual}        &  78 & \underline{0.06407} & \underline{0.08531} & \textbf{0.41150} & \textbf{0.10941} & \underline{0.09335} \\
-      & NeuMF                        &  64 & 0.06204 & 0.08466 & 0.37168 & 0.09088 & 0.08789 \\
-      & SemHCCF w/o Sem              &  17 & 0.05050 & 0.07376 & 0.39381 & 0.08896 & 0.08200 \\
-      & LightGCN                     &   7 & 0.05059 & 0.07218 & 0.37611 & 0.08411 & 0.07937 \\
-      & BUIR                         &   3 & 0.05489 & 0.07170 & 0.36726 & 0.08829 & 0.07752 \\
-      & HCCF（原版复现）              &  11 & 0.04905 & 0.05918 & 0.36726 & 0.09251 & 0.06928 \\
-      & DirectAU                     &   2 & 0.03133 & 0.03348 & 0.27434 & 0.05320 & 0.04109 \\
-    \bottomrule
-  \end{tabular}}
-\end{table}
-
-\begin{figure}[htbp]
-  \centering
-  \includegraphics[width=\textwidth]{figures/fig3_main_comparison.pdf}
-  \caption{双数据集全量排序主实验测试集 $\text{NDCG@20}$（柱状）与 $\text{Recall@20}$（折线）对比。}
-  \label{fig:main}
-\end{figure}
-
-\begin{figure}[htbp]
-  \centering
-  \includegraphics[width=\textwidth]{figures/fig4_val_curves.pdf}
-  \caption{双数据集验证集 $\text{NDCG@20}$ 收敛曲线（圆点标出早停选中的最佳轮次）。SemHCCF 收敛更平滑持续。}
-  \label{fig:curves}
-\end{figure}
-
-\begin{table}[htbp]
-  \centering
-  \caption{SemHCCF 与各对比模型的 5,000 次配对用户 Bootstrap 检验（Grocery 为默认 SemHCCF，ML-1M 为 SemHCCF-Dual；$\checkmark$ 表示 95\% 置信区间严格 $>0$）}
-  \label{tab:boot}
-  \small
-  \setlength{\tabcolsep}{4.2pt}
-  \resizebox{\textwidth}{!}{%
-  \begin{tabular}{llrrrrc}
-    \toprule
-    数据集 & 对比基线 & $\Delta\text{Recall@20}$ & 95\% 区间 & $\Delta\text{NDCG@20}$ & 95\% 区间 & 显著性 \\
-    \midrule
-    \multirow{6}{*}{Amazon Grocery}
-      & HCCF     & $+0.00736$ & $[+0.00368, +0.01103]$ & $\mathbf{+0.00335}$ & $[+0.00171, +0.00499]$ & $\checkmark$ \\
-      & LightGCN & $+0.00102$ & $[-0.00313, +0.00518]$ & $\mathbf{+0.00259}$ & $[+0.00067, +0.00449]$ & $\checkmark$ \\
-      & DirectAU & $+0.00559$ & $[+0.00157, +0.00967]$ & $\mathbf{+0.00382}$ & $[+0.00196, +0.00576]$ & $\checkmark$ \\
-      & BPRMF    & $+0.00988$ & $[+0.00593, +0.01376]$ & $\mathbf{+0.00491}$ & $[+0.00304, +0.00683]$ & $\checkmark$ \\
-      & NeuMF    & $+0.01376$ & $[+0.00913, +0.01819]$ & $\mathbf{+0.00852}$ & $[+0.00645, +0.01056]$ & $\checkmark$ \\
-      & BUIR     & $+0.04230$ & $[+0.03787, +0.04666]$ & $\mathbf{+0.01919}$ & $[+0.01707, +0.02128]$ & $\checkmark$ \\
-    \midrule
-    \multirow{6}{*}{MovieLens-1M}
-      & HCCF     & $+0.01690$ & $[-0.01350, +0.04693]$ & $\mathbf{+0.02407}$ & $[+0.00283, +0.04498]$ & $\checkmark$ \\
-      & LightGCN & $\mathbf{+0.02531}$ & $[+0.00117, +0.05241]$ & $\mathbf{+0.01398}$ & $[+0.00077, +0.02677]$ & $\checkmark$ \\
-      & DirectAU & $\mathbf{+0.05622}$ & $[+0.02711, +0.08597]$ & $\mathbf{+0.05226}$ & $[+0.03292, +0.07199]$ & $\checkmark$ \\
-      & BUIR     & $+0.02113$ & $[-0.00087, +0.04490]$ & $+0.01583$ & $[-0.00114, +0.03136]$ & 边缘正向 \\
-      & NeuMF    & $+0.01854$ & $[-0.00388, +0.04250]$ & $+0.00546$ & $[-0.00754, +0.01851]$ & 正向 \\
-      & BPRMF    & $+0.00228$ & $[-0.01800, +0.02326]$ & $-0.00406$ & $[-0.01417, +0.00615]$ & 无显著差异 \\
-    \bottomrule
-  \end{tabular}}
-\end{table}
-
-主实验与显著性检验表明：（1）\textbf{Amazon Grocery 全面领先且统计显著}：默认 SemHCCF（$\text{NDCG@20}=0.02819$）较原版 HCCF 提升 \textbf{13.5\%}、较最强基线 LightGCN 提升 \textbf{10.1\%}（$K_h=256$ 时达 $0.02854$，提升 \textbf{14.9\%}），对全部 6 个模型 95\% 置信区间均严格 $>0$；（2）\textbf{MovieLens-1M 扭转图模型劣势}：仅谱归一化（\texttt{SemHCCF w/o Sem}）即反超 LightGCN；结合语义超图与残差融合（SemHCCF-Dual）持续稳定训练至第 78 轮，取得全场最高 $\text{HR@20}$（$0.41150$）与 $\text{Recall@20}$（$0.10941$），$\text{NDCG@20}$（$0.09335$）较原版 HCCF 显著提升 \textbf{34.7\%}、较 LightGCN 提升 \textbf{17.6\%}，与 BPRMF 无统计显著差异；（3）图~\ref{fig:curves} 显示 SemHCCF 验证曲线平滑单调，消除了早期震荡早停现象。
-
-\subsection{消融实验分析}
-表~\ref{tab:ablation} 与图~\ref{fig:ablation} 汇报了双数据集的逐组件消融结果。
-
-\begin{table}[htbp]
-  \centering
-  \caption{HCCF 与 SemHCCF 逐组件消融实验结果（全量排序测试集；图--超图 SSL 列在双数据集上对应各自默认设置）}
-  \label{tab:ablation}
-  \small
-  \setlength{\tabcolsep}{4pt}
-  \resizebox{\textwidth}{!}{%
-  \begin{tabular}{lccccrr}
-    \toprule
-    模型变体 & 谱归一化 & 图--超图 SSL & 语义重建 & 语义超图+融合 & Grocery NDCG@20 (R@20) & ML-1M NDCG@20 (R@20) \\
-    \midrule
-    HCCF w/o SSL                  & $\times$     & $\times$     & $\times$     & $\times$     & 0.01537 (0.03787) & — \\
-    HCCF w/o Hyper                & $\times$     & $\times$     & $\times$     & $\times$     & 0.02697 (0.06703) & — \\
-    HCCF（原版完整）               & $\times$     & $\checkmark$ & $\times$     & $\times$     & 0.02484 (0.05810) & 0.06928 (0.09251) \\
-    \midrule
-    SemHCCF w/o Sem（仅谱归一化）  & $\checkmark$ & 默认         & $\times$     & $\times$     & 0.02535 (0.05872) & 0.08200 (0.08896) \\
-    SemHCCF w/o SSL               & $\checkmark$ & $\times$     & $\checkmark$ & $\times$     & 0.02478 (0.06328) & — \\
-    SemHCCF ($\lambda_1=10^{-3}$) & $\checkmark$ & $10^{-3}$    & $\checkmark$ & $\times$     & —                 & 0.07593 (0.08207) \\
-    SemHCCF（默认）                & $\checkmark$ & 默认         & $\checkmark$ & $\times$     & \textbf{0.02819 (0.06546)} & 0.07743 (0.08327) \\
-    SemHCCF-Dual                  & $\checkmark$ & 默认         & $\checkmark$ & $\checkmark$ & 0.02114 (0.04897) & \textbf{0.09335 (0.10941)} \\
-    \bottomrule
-  \end{tabular}}
-\end{table}
-
-\begin{figure}[htbp]
-  \centering
-  \includegraphics[width=\textwidth]{figures/fig5_ablation.pdf}
-  \caption{Amazon Grocery 与 MovieLens-1M 逐组件消融对比（虚线标出原版 HCCF 基准线）。}
-  \label{fig:ablation}
-\end{figure}
-
-消融结果印证三点机理：（1）\textbf{谱归一化普适有效}：仅用谱归一化替代原版超图（\texttt{SemHCCF w/o Sem}）在两数据集分别提升 $+2.1\%$ 与 $+18.4\%$；（2）\textbf{语义注入方式与稀疏度互补}：Grocery 交互稀疏且商品文本细节丰富，训练期无排斥重建蒸馏（默认 SemHCCF）带来 $+11.2\%$ 跃升，硬融合反而模糊细粒度区分；ML-1M 交互稠密且题材聚类性强，显式语义超图与残差融合（SemHCCF-Dual）相对仅谱归一化再涨 $+13.8\%$；（3）\textbf{批内对比受物品池规模制约}：Grocery 保留 $\lambda_1=0.02$ 显著优于 \texttt{SemHCCF w/o SSL}，而 ML-1M 物品总数仅 3,125（小于批大小 4096），置 $\lambda_1=0$ 可避免对比分母挤压 BPR 优化。
-
-\subsection{超参数敏感性分析}
-围绕语义重建权重 $\lambda_{\text{sem}}$、超边数 $K_h$ 与超图残差权重 $\alpha$ 开展单因素敏感性实验（表~\ref{tab:hyper}、图~\ref{fig:hyper}）。
-
-\begin{table}[htbp]
-  \centering
-  \caption{SemHCCF 关键超参数单因素敏感性结果（全量排序 $\text{NDCG@20}$ / $\text{Recall@20}$）}
-  \label{tab:hyper}
-  \small
-  \setlength{\tabcolsep}{4.2pt}
-  \resizebox{\textwidth}{!}{%
-  \begin{tabular}{llrr|llrr}
-    \toprule
-    参数 & 取值 & Grocery N@20 (R@20) & ML-1M N@20 (R@20) & 参数 & 取值 & Grocery N@20 (R@20) & ML-1M N@20 (R@20) \\
-    \midrule
-    \multirow{5}{*}{$\lambda_{\text{sem}}$}
-      & 0.00 & 0.02535 (0.05872) & \textbf{0.08200} (0.08896) & \multirow{3}{*}{$K_h$} & 64  & 0.02757 (0.06423) & 0.07686 (0.08230) \\
-      & 0.02 & 0.02703 (0.06416) & 0.07705 (0.08239) &                        & 128 & 0.02819 (0.06546) & 0.07743 (0.08327) \\
-      & 0.05 & 0.02796 (0.06532) & 0.07810 (0.08287) &                        & 256 & \textbf{0.02854} (0.06519) & \textbf{0.07791} (0.08293) \\
-      \cmidrule{5-8}
-      & 0.10 & \textbf{0.02819} (0.06546) & 0.07743 (0.08327) & \multirow{3}{*}{$\alpha$} & 0.05 & 0.02799 (0.06457) & 0.07739 (0.08327) \\
-      & 0.30 & 0.02816 (0.06348) & 0.07899 (0.08481) &                        & 0.15 & \textbf{0.02819} (0.06546) & \textbf{0.07743} (0.08327) \\
-      &      &                   &                   &                        & 0.30 & 0.02814 (0.06423) & 0.07728 (0.08341) \\
-    \bottomrule
-  \end{tabular}}
-\end{table}
-
-\begin{figure}[htbp]
-  \centering
-  \includegraphics[width=\textwidth]{figures/fig6_hyperparams.pdf}
-  \caption{关键超参数（语义重建权重 $\lambda_{\text{sem}}$、超边数量 $K_h$、超图残差权重 $\alpha$）敏感性曲线。}
-  \label{fig:hyper}
-\end{figure}
-
-由图~\ref{fig:hyper} 可见：Grocery 在 $\lambda_{\text{sem}}\in[0.05,0.30]$ 形成宽阔稳定平台；两数据集 $\text{NDCG@20}$ 均随 $K_h:64\to 128\to 256$ 单调提升，表明谱归一化允许安全扩展高阶超边容量；残差权重 $\alpha\in[0.05,0.30]$ 极差小于 $0.0002$ 且均于 $0.15$ 达优，超参鲁棒性强。
-
-% ====================================================================
-\FloatBarrier
-\section{结论、局限性与展望}
-% ====================================================================
-
-\subsection{核心结论}
-本文围绕超图对比协同过滤完成了“复现 $\to$ 定量诊断 $\to$ 建模改进 $\to$ 系统验证”的完整闭环：
-\begin{enumerate}
-  \item 在 ReChorus~\cite{rechorus} 下搭建统一全量排序评测框架，完成原版 HCCF~\cite{hccf} 与五种同类别基线的对比复现与配对 Bootstrap 检验，定位出原版超图卷积谱范数爆炸（$6.4\times \sim 9.0\times$）及预训练语义先验各向异性（高达 $0.9371$）两项瓶颈。
-  \item 提出 \textbf{SemHCCF}，通过余弦 Softmax 路由与对称超边度归一化理论约束超图算子谱范数 $\le 1$，结合均值中心化与无排斥余弦重建实现零线上语言模型开销的语义蒸馏，并提供面向稠密场景的双超图融合变体 SemHCCF-Dual。
-  \item 双数据集实验表明：SemHCCF 在 Amazon Grocery 上取得 $\text{NDCG@20}=0.02819$（$K_h=256$ 时达 $0.02854$），显著超越原版 HCCF（$+13.5\%$）与全部五种基线；在 MovieLens-1M 上，SemHCCF-Dual 取得全场最高 $\text{Recall@20}=0.10941$，$\text{NDCG@20}$ 较原版 HCCF 提升 $+34.7\%$、较 LightGCN 显著提升 $+17.6\%$。
-\end{enumerate}
-
-\subsection{局限性与未来展望}
-当前工作仍有两点可拓展方向：（1）全部对比实验均在统一 32 维嵌入与单次随机初始化预算下完成，后续可补充多种子均值与方差检验以进一步评估训练稳定性；（2）目前语义先验依赖冻结编码器的静态文本表示，未来可引入大语言模型离线生成细粒度兴趣画像，或结合超球面均匀性优化~\cite{directau} 与节点度感知自适应门控，以统一默认结构自适应兼顾稀疏与稠密推荐场景。
-
-% ====================================================================
 \clearpage
-\section{小组分工}
-% ====================================================================
-
-本项目由小组成员分工协作完成，职责如表~\ref{tab:contrib} 所示。
-
-\begin{table}[htbp]
-  \centering
-  \caption{小组成员与任务分工}
-  \label{tab:contrib}
-  \small
-  \begin{tabular}{ll>{\raggedright\arraybackslash}p{11.0cm}}
-    \toprule
-    姓名 & 学号 & 主要负责内容 \\
-    \midrule
-    曾俊杰 & 24334005 & 负责复现部分的相关实验：搭建 ReChorus 统一全量排序评测流程，完成原版 HCCF、五种同类别基线（BPRMF、LightGCN、BUIR、NeuMF、DirectAU）与原版消融复现、配对 Bootstrap 显著性检验及实验结果核验。 \\
-    \addlinespace[4pt]
-    李汉烽 & 24334067 & 负责创新组件的相关工作：完成原版 HCCF 谱爆炸与语义各向异性定量诊断，设计并实现 SemHCCF 及其双超图融合变体（谱归一化超图路由、均值中心化、无排斥余弦重建对齐），补齐物品元数据文本编码流程，完成 SemHCCF 消融、超参敏感性实验与结果可视化。 \\
-    \bottomrule
-  \end{tabular}
+\renewcommand{\arraystretch}{1.06}
+\section{实验设计与结果}
+\subsection{数据划分和训练设置}
+Grocery 沿用 ReChorus 的划分，每名用户留一件商品用于测试。ML-1M 取评分至少为 4 的记录作为正例，保留正例数不少于 5 的用户和电影。按时间跨度的 80\% 和 90\% 划分训练、验证和测试集，后两者只保留训练时出现过的用户和电影。
+\begin{table}[H]
+\centering
+\caption{数据集规模。交互数按记录计，用户数按 ID 去重。}\label{tab:data}
+\small
+\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}lrrrrrr@{}}
+\toprule
+数据集 & 用户 & 物品 & 训练交互 & 验证交互 & 测试交互 & 测试用户\\
+\midrule
+Amazon Grocery & 14,681 & 8,713 & 121,892 & 14,681 & 14,681 & 14,681\\
+MovieLens-1M & 6,032 & 3,125 & 568,761 & 2,562 & 2,874 & 226\\
+\bottomrule
+\end{tabular*}
 \end{table}
 
-\FloatBarrier
-% ====================================================================
-\begin{thebibliography}{9}
-\small
-\bibitem{hccf} Xia L, Huang C, Xu Y, et al. Hypergraph Contrastive Collaborative Filtering. In \textit{Proceedings of the 45th International ACM SIGIR Conference on Research and Development in Information Retrieval (SIGIR)}, 2022: 70--79.
-\bibitem{rechorus} Li J, Wang C, Ma W, et al. ReChorus 2.0: A Modular and Task-Flexible Recommendation Library. In \textit{Proceedings of the 18th ACM Conference on Recommender Systems (RecSys)}, 2024.
-\bibitem{bpr} Rendle S, Freudenthaler C, Gantner Z, et al. BPR: Bayesian Personalized Ranking from Implicit Feedback. In \textit{Proceedings of the 25th Conference on Uncertainty in Artificial Intelligence (UAI)}, 2009: 452--461.
-\bibitem{neumf} He X, Liao L, Zhang H, et al. Neural Collaborative Filtering. In \textit{Proceedings of the 26th International Conference on World Wide Web (WWW)}, 2017: 173--182.
-\bibitem{lightgcn} He X, Deng K, Wang X, et al. LightGCN: Simplifying and Powering Graph Convolution Network for Recommendation. In \textit{SIGIR}, 2020: 639--648.
-\bibitem{buir} Lee D, Kang S, Ju J, et al. Bootstrapping User and Item Representations for One-Class Collaborative Filtering. In \textit{SIGIR}, 2021: 317--326.
-\bibitem{directau} Wang C, Yu Y, Ma W, et al. Towards Representation Alignment and Uniformity in Collaborative Filtering. In \textit{KDD}, 2022: 1816--1825.
-\bibitem{rlmrec} Ren X, Wei W, Xia L, et al. Representation Learning with Large Language Models for Recommendation. In \textit{Proceedings of the ACM Web Conference (WWW)}, 2024: 3464--3475.
-\bibitem{graphgpt} Tang J, Yang Y, Wei W, et al. GraphGPT: Graph Instruction Tuning for Large Language Models. In \textit{SIGIR}, 2024: 491--500.
-\end{thebibliography}
+我们在一张 RTX 3090 上使用 Python 3.10 和 PyTorch 2.3 运行实验。随机种子为 0，嵌入维度为 32，批大小为 4,096，Adam 学习率为 $10^{-3}$。最多训练 100 轮，验证集 NDCG@20 连续 10 轮没有提高时停止，取验证得分最高的一轮测试。
 
+
+
+\subsection{全量排序结果}
+我们选取 BPRMF~\cite{bpr}、NeuMF~\cite{neumf}、LightGCN~\cite{lightgcn}、BUIR~\cite{buir} 和 DirectAU~\cite{directau} 作对照。每名用户的候选集包含训练时未交互的全部物品。各项指标先逐人计算，再对测试用户取平均。
+\begin{table}[H]
+\centering
+\caption{测试集结果。轮次按验证集选定，粗体标出每个数据集各列的最高分。}\label{tab:main}
+\setlength{\tabcolsep}{4pt}
+\small
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}llrrrrrr@{}}
+\toprule
+数据集 & 模型 & 轮次 & Recall@10 & NDCG@10 & HR@20 & Recall@20 & NDCG@20\\
+\midrule
+\multirow{9}{*}{Grocery} & SemHCCF ($K_h=256$) & 100 & \textbf{0.04366} & \textbf{0.02313} & 0.06519 & 0.06519 & \textbf{0.02854} \\
+ & SemHCCF & 97 & 0.04264 & 0.02248 & \textbf{0.06546} & \textbf{0.06546} & 0.02819 \\
+ & LightGCN & 99 & 0.04121 & 0.01978 & 0.06444 & 0.06444 & 0.02560 \\
+ & HCCF & 68 & 0.03787 & 0.01974 & 0.05810 & 0.05810 & 0.02484 \\
+ & DirectAU & 73 & 0.03760 & 0.01878 & 0.05987 & 0.05987 & 0.02437 \\
+ & BPRMF & 72 & 0.03419 & 0.01789 & 0.05558 & 0.05558 & 0.02328 \\
+ & Dual & 100 & 0.03324 & 0.01716 & 0.04897 & 0.04897 & 0.02114 \\
+ & NeuMF & 47 & 0.02970 & 0.01414 & 0.05170 & 0.05170 & 0.01968 \\
+ & BUIR & 10 & 0.01376 & 0.00664 & 0.02316 & 0.02316 & 0.00901 \\
+\midrule
+\multirow{9}{*}{ML-1M} & BPRMF & 50 & \textbf{0.06538} & \textbf{0.08762} & 0.40265 & 0.10713 & \textbf{0.09741} \\
+ & Dual & 78 & 0.06407 & 0.08531 & \textbf{0.41150} & \textbf{0.10941} & 0.09335 \\
+ & NeuMF & 64 & 0.06204 & 0.08466 & 0.37168 & 0.09088 & 0.08789 \\
+ & 无语义分支 & 17 & 0.05050 & 0.07376 & 0.39381 & 0.08896 & 0.08200 \\
+ & LightGCN & 7 & 0.05059 & 0.07218 & 0.37611 & 0.08411 & 0.07937 \\
+ & BUIR & 3 & 0.05489 & 0.07170 & 0.36726 & 0.08829 & 0.07752 \\
+ & SemHCCF & 7 & 0.05200 & 0.07068 & 0.37168 & 0.08327 & 0.07743 \\
+ & HCCF & 11 & 0.04905 & 0.05918 & 0.36726 & 0.09251 & 0.06928 \\
+ & DirectAU & 2 & 0.03133 & 0.03348 & 0.27434 & 0.05320 & 0.04109 \\
+\bottomrule
+\end{tabular}}
+\end{table}
+Grocery 上，SemHCCF 的 NDCG@20 比 HCCF 高 13.5\%，比 \mbox{LightGCN} 高 10.1\%。ML-1M 上，Dual 的 Recall@20 最高，BPRMF 的 NDCG@20 最高。
+
+\clearpage
+\subsection{第一次命中出现在第几位}
+HR@20 统计推荐列表中至少出现一个正例的用户占比。Recall@20 统计每名用户的正例中有多少被找回。Grocery 每人只有一个测试正例，两项指标相同。ML-1M 每人平均有 12.7 个测试正例，命中一部电影就能计入 HR，召回率还取决于其余电影的位置。
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{figures/fig3_main_comparison.pdf}
+\caption{按首次命中的位置统计用户数。深色段为前 10 位已有命中的人数，浅色段为推荐到第 11 至 20 位才首次命中的人数。条末标出前 20 位的合计人数。}\label{fig:main}
+\end{figure}
+
+Grocery 上，SemHCCF 在前 10 位命中了 626 人，HCCF 命中了 556 人。把列表延长到 20 位，差距从 70 人扩大到 108 人。换成 256 条超边后，前 10 位又多命中 15 人，前 20 位的总人数却少了 4 人。NDCG 给靠前的位置更高权重，这组配置因而在表~\ref{tab:main} 中取得了更高的 NDCG@20。
+
+ML-1M 上则出现了名次互换。只看前 10 位，BPRMF 和 Dual 分别命中 69 人和 68 人。第 11 至 20 位为两者各增加了 22 人和 25 人，最后 Dual 以 93 人超过 BPRMF 的 91 人。若应用只展示十部电影，BPRMF 的 Recall@10 和 NDCG@10 也都略高。
+
+\subsection{验证集上的最佳轮次}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{figures/fig4_val_curves.pdf}
+\caption{每轮结束后的验证集 NDCG@20。圆点标出各模型选用的权重所在轮次。}\label{fig:curves}
+\end{figure}
+
+Grocery 上，HCCF 在第 68 轮取得最高验证分，默认 SemHCCF 在第 97 轮达到 0.04282。ML-1M 上，默认 SemHCCF 在第 7 轮达到最高分，Dual 则训练到第 78 轮才达到 0.09600。图~\ref{fig:curves} 中，Dual 的验证分在前 20 轮内多次回落，此后又逐步上升。
+
+\clearpage
+\renewcommand{\arraystretch}{0.97}
+\subsection{同一批用户上的模型差值}
+对每名测试用户，我们用改进模型的分数减去对照模型的分数。固定训练权重，按用户有放回地抽取与原测试集人数相同的样本，计算平均差值。重复 5,000 次后，取第 2.5 和第 97.5 百分位作为区间的两个端点。
+\begin{table}[H]
+\centering
+\caption{配对重采样结果。Grocery 使用默认 SemHCCF，ML-1M 使用 Dual。}\label{tab:boot}
+\small\setlength{\tabcolsep}{4.6pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}llrrrr@{}}
+\toprule
+数据集 & 对照模型 & $\Delta$Recall@20 & 95\% 区间 & $\Delta$NDCG@20 & 95\% 区间\\
+\midrule
+\multirow{6}{*}{Grocery} & HCCF & $+0.00736$ & $[+0.00368, +0.01103]$ & $+0.00335$ & $[+0.00171, +0.00499]$ \\
+ & LightGCN & $+0.00102$ & $[-0.00313, +0.00518]$ & $+0.00259$ & $[+0.00067, +0.00449]$ \\
+ & BPRMF & $+0.00988$ & $[+0.00593, +0.01376]$ & $+0.00491$ & $[+0.00304, +0.00683]$ \\
+ & NeuMF & $+0.01376$ & $[+0.00913, +0.01819]$ & $+0.00852$ & $[+0.00645, +0.01056]$ \\
+ & BUIR & $+0.04230$ & $[+0.03787, +0.04666]$ & $+0.01919$ & $[+0.01707, +0.02128]$ \\
+ & DirectAU & $+0.00559$ & $[+0.00157, +0.00967]$ & $+0.00382$ & $[+0.00196, +0.00576]$ \\
+\midrule
+\multirow{6}{*}{ML-1M} & HCCF & $+0.01690$ & $[-0.01350, +0.04693]$ & $+0.02407$ & $[+0.00283, +0.04498]$ \\
+ & LightGCN & $+0.02531$ & $[+0.00117, +0.05241]$ & $+0.01398$ & $[+0.00077, +0.02677]$ \\
+ & BPRMF & $+0.00228$ & $[-0.01800, +0.02326]$ & $-0.00406$ & $[-0.01417, +0.00615]$ \\
+ & NeuMF & $+0.01854$ & $[-0.00388, +0.04250]$ & $+0.00546$ & $[-0.00754, +0.01851]$ \\
+ & BUIR & $+0.02113$ & $[-0.00087, +0.04490]$ & $+0.01583$ & $[-0.00114, +0.03136]$ \\
+ & DirectAU & $+0.05622$ & $[+0.02711, +0.08597]$ & $+0.05226$ & $[+0.03292, +0.07199]$ \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+以 Grocery 上的 LightGCN 为例，两种模型在前 20 位只相差 15 名命中用户，Recall@20 的差值为 0.00102。前 10 位的差距却有 21 人。对位置更敏感的 NDCG@20 提高了 0.00259，重采样区间为 $[0.00067,0.00449]$。
+
+\subsection{逐项移除模型组件}
+我们先在 Grocery 上分别关掉 HCCF 的对比损失和整个超图分支，再在改进模型上改变文本的用法。表~\ref{tab:ablation} 中，无语义分支的版本保留了归一化、残差缩放、跨层平均和新的训练设置。
+\begin{table}[H]
+\centering
+\caption{各配置的 NDCG@20，括号内为 Recall@20。$\lambda_1$ 的两个值依次对应 Grocery 和 ML-1M。融合列表示同时启用语义超图和输出残差。}\label{tab:ablation}
+\small\setlength{\tabcolsep}{4pt}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lccccrr@{}}
+\toprule
+模型 & 结构超图 & $\lambda_1$ & 重建 & 融合 & Grocery & ML-1M\\
+\midrule
+HCCF w/o SSL & 原版 & 0 & 否 & 否 & 0.01537 (0.03787) & --- \\
+HCCF w/o Hyper & 关闭 & 0 & 否 & 否 & 0.02697 (0.06703) & --- \\
+HCCF & 原版 & 0.2 / 0.5 & 否 & 否 & 0.02484 (0.05810) & 0.06928 (0.09251) \\
+\midrule
+无语义分支 & 归一化 & 0.02 / 0 & 否 & 否 & 0.02535 (0.05872) & 0.08200 (0.08896) \\
+SemHCCF w/o SSL & 归一化 & 0 & 是 & 否 & 0.02478 (0.06328) & --- \\
+SemHCCF（加对比项） & 归一化 & 0.001 & 是 & 否 & --- & 0.07593 (0.08207) \\
+SemHCCF & 归一化 & 0.02 / 0 & 是 & 否 & 0.02819 (0.06546) & 0.07743 (0.08327) \\
+Dual & 归一化 & 0.02 / 0 & 是 & 是 & 0.02114 (0.04897) & 0.09335 (0.10941) \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+只去掉 HCCF 的对比损失，Grocery 的 NDCG@20 从 0.02484 降到 0.01537。再去掉超图分支，分数回升到 0.02697。
+
+改用 SemHCCF 后，Grocery 上保留对比项的得分为 0.02819，关掉它降至 0.02478。ML-1M 上加入权重为 0.001 的对比项后，得分从 0.07743 降到 0.07593。
+
+\clearpage
+\renewcommand{\arraystretch}{0.93}
+\setlength{\intextsep}{6pt}
+\subsection{文本用在训练还是排序}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{figures/fig5_ablation.pdf}
+\caption{在相同的结构超图上依次加入文本重建、语义超图与残差融合。}\label{fig:ablation}
+\end{figure}
+关闭文本分支时，改进模型的 NDCG@20 比原版在两套数据上分别高 2.1\% 和 18.4\%。加入重建损失后，Grocery 从 0.02535 提高到 0.02819，ML-1M 从 0.08200 降到 0.07743。再让文本特征参与传播和排序，Grocery 降至 0.02114，ML-1M 升至 0.09335。
+
+\subsection{重建权重、超边数和残差权重}
+在默认 SemHCCF 上每次改变一个参数，重建权重取 0 时关闭重建分支。
+\begin{table}[H]
+\centering\small
+\caption{参数变化对测试集排序的影响}\label{tab:hyper}
+\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}lrrrrr@{}}
+\toprule
+& & \multicolumn{2}{c}{Grocery} & \multicolumn{2}{c}{ML-1M}\\
+\cmidrule(lr){3-4}\cmidrule(l){5-6}
+参数 & 取值 & NDCG@20 & Recall@20 & NDCG@20 & Recall@20\\
+\midrule
+\multirow{5}{*}{重建权重 $\lambda_{\mathrm{sem}}$} & 0.00 & 0.02535 & 0.05872 & 0.08200 & 0.08896 \\
+ & 0.02 & 0.02703 & 0.06416 & 0.07705 & 0.08239 \\
+ & 0.05 & 0.02796 & 0.06532 & 0.07810 & 0.08287 \\
+ & 0.10 & 0.02819 & 0.06546 & 0.07743 & 0.08327 \\
+ & 0.30 & 0.02816 & 0.06348 & 0.07899 & 0.08481 \\
+\midrule
+\multirow{3}{*}{超边数 $K_h$} & 64 & 0.02757 & 0.06423 & 0.07686 & 0.08230 \\
+ & 128 & 0.02819 & 0.06546 & 0.07743 & 0.08327 \\
+ & 256 & 0.02854 & 0.06519 & 0.07791 & 0.08293 \\
+\midrule
+\multirow{3}{*}{残差权重 $\alpha$} & 0.05 & 0.02799 & 0.06457 & 0.07739 & 0.08327 \\
+ & 0.15 & 0.02819 & 0.06546 & 0.07743 & 0.08327 \\
+ & 0.30 & 0.02814 & 0.06423 & 0.07728 & 0.08341 \\
+\bottomrule
+\end{tabular*}
+\end{table}
+\begin{figure}[H]
+\centering
+\includegraphics[width=\textwidth]{figures/fig6_hyperparams.pdf}
+\caption{各参数取值下 NDCG@20 相对默认设置的变化。}\label{fig:hyper}
+\end{figure}
+Grocery 的重建权重从 0 增到 0.05，NDCG@20 提高了 0.00261，继续增至 0.30 只再提高 0.00020。超边数从 64 增到 256 时，两套数据的分数都逐步提高。调整 $\alpha$ 的影响较小，Grocery 和 ML-1M 的分数极差分别约为 0.000204 和 0.000147。
+
+\clearpage
+\renewcommand{\arraystretch}{1.15}
+\section{结论}
+如果要给 Grocery 用户推荐十件商品，我们会选 256 条超边的 SemHCCF。它在前十位命中了 641 名用户，比原版多 85 人。若只关心前二十位有没有命中，结果就有些不同。只保留局部图卷积的版本命中了 984 人，比默认 SemHCCF 还多 23 人，但其中有 368 人到第 11 位或更靠后的位置才看到目标商品。
+
+ML-1M 上，加入电影文本重建后，NDCG@20 下降了 0.00457。让题材相近的电影通过语义超边交换信息，并在打分前加入文本向量，Dual 的 NDCG@20 达到 0.09335，比原版高 34.7\%。当前实验同时打开了这两项功能。下一步可分别只保留语义超图或只保留输出残差，比较同一批用户的电影名次变化，判断哪一步贡献更大。
+
+\section{小组分工}
+\begin{table}[H]
+\centering\small
+\begin{tabularx}{\textwidth}{@{}ll>{\raggedright\arraybackslash}X@{}}
+\toprule
+姓名 & 学号 & 工作内容\\
+\midrule
+李汉烽 & 24334067 & 检查两条分支的输出和文本向量，整理物品元数据，完成文本编码、SemHCCF 与 Dual 的实现、改进模型的消融和参数实验，绘制图表。\\
+\addlinespace[5pt]
+曾俊杰 & 24334005 & 搭建 ReChorus 训练与全量排序流程，复现 HCCF 和五种对照模型，完成原版消融、用户配对重采样和结果核验。\\
+\bottomrule
+\end{tabularx}
+\end{table}
+\begin{thebibliography}{9}
+\small\setlength{\itemsep}{3pt}
+\bibitem{hccf} Xia L, Huang C, Xu Y, et al. Hypergraph Contrastive Collaborative Filtering. \textit{SIGIR}, 2022, 70--79.
+\bibitem{rechorus} Li J, Li H, He Z, et al. \href{https://doi.org/10.1145/3640457.3688076}{ReChorus2.0: A Modular and Task-Flexible Recommendation Library}. \textit{RecSys}, 2024, 454--464.
+\bibitem{bpr} Rendle S, Freudenthaler C, Gantner Z, et al. BPR: Bayesian Personalized Ranking from Implicit Feedback. \textit{UAI}, 2009, 452--461.
+\bibitem{neumf} He X, Liao L, Zhang H, et al. Neural Collaborative Filtering. \textit{WWW}, 2017, 173--182.
+\bibitem{lightgcn} He X, Deng K, Wang X, et al. LightGCN: Simplifying and Powering Graph Convolution Network for Recommendation. \textit{SIGIR}, 2020, 639--648.
+\bibitem{buir} Lee D, Kang S, Ju H, et al. \href{https://doi.org/10.1145/3404835.3462935}{Bootstrapping User and Item Representations for One-Class Collaborative Filtering}. \textit{SIGIR}, 2021, 1513--1522.
+\bibitem{directau} Wang C, Yu Y, Ma W, et al. Towards Representation Alignment and Uniformity in Collaborative Filtering. \textit{KDD}, 2022, 1816--1825.
+\bibitem{rlmrec} Ren X, Wei W, Xia L, et al. Representation Learning with Large Language Models for Recommendation. \textit{WWW}, 2024, 3464--3475.
+\bibitem{graphgpt} Tang J, Yang Y, Wei W, et al. GraphGPT: Graph Instruction Tuning for Large Language Models. \textit{SIGIR}, 2024, 491--500.
+\end{thebibliography}
 \end{document}
